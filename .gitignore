@@ -1,0 +1,7 @@
+_bmad/
+_bmad-output/
+.planning-scratch/
+.uv-cache/
+docs/sources/founder-perception.txt
+.env
+.env.*

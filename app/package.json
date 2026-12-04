@@ -1,0 +1,37 @@
+{
+  "name": "gtm-os-prototype",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm run build:ui && node scripts/wrangler.mjs dev --local --ip 127.0.0.1 --port 8787 --var LOCAL_DEMO:true",
+    "db:migrate": "node scripts/wrangler.mjs d1 migrations apply gtm-local --local",
+    "build:ui": "vite build",
+    "build": "vite build && node scripts/wrangler.mjs deploy --dry-run --outdir dist-worker",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:serve": "node scripts/wrangler.mjs d1 migrations apply gtm-local --local --persist-to .wrangler/e2e && node scripts/wrangler.mjs dev --local --ip 127.0.0.1 --port 8788 --persist-to .wrangler/e2e --var LOCAL_DEMO:true",
+    "format": "prettier --write src worker tests *.ts *.json *.jsonc *.html scripts/*.mjs README.md"
+  },
+  "dependencies": {
+    "hono": "4.13.23",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261202.1",
+    "@playwright/test": "1.65.2",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "miniflare": "5.20261201.0-beta",
+    "prettier": "3.10.2",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2",
+    "wrangler": "4.171.0"
+  }
+}
