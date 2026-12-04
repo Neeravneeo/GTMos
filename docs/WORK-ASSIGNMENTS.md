@@ -1,28 +1,28 @@
 # GTM OS work assignments
 
-Use this handoff with the [implementation plan](06-IMPLEMENTATION-PLAN.md), [repository instructions](../AGENTS.md), and [prototype setup](../app/README.md). Each agent can start its first slice from current `main`.
+Start from current `main`. Use the [implementation plan](06-IMPLEMENTATION-PLAN.md) for dependencies and release gates, the [repository instructions](../AGENTS.md) for shared conventions, and the [prototype setup](../app/README.md) to run the app.
 
-| Agent | Start here | Owns after the first slice |
+| Agent | First assignment | Owns |
 |---|---|---|
-| **This Codex (desktop)** | **P0/P1 — Identity and workspace boundary.** Check session lookup against local Workers/D1. Propose the smallest session and membership contract, including how authentication failures differ from workspace access failures. | Worker entry point and workspace middleware, migration numbering, tenant isolation, P5 dispatch safety, and P7 integration and release. |
-| **Other Codex (browser)** | **P0/P2 — Provider feasibility and lead import.** Record Gmail test-user consent and verification requirements and the Workers AI feasibility questions. Define CSV preview and import validation, duplicate handling, and test fixtures using synthetic contacts. | P2 lead import and research backend, then P4 Gmail consent, token handling, replies, and suppression. Hand off route wiring and migration requests to desktop Codex. |
-| **Antigravity** | **P1/P3 — UI and interaction.** Audit the existing prototype against the [app flow](03-APP-FLOW.md) and [design direction](design/DESIGN.md). Start with a keyboard and narrow-screen improvement on the existing workflow. Sketch sign-in and workspace states while the contract is reviewed. | React screens and styles, UI for invitations and lead import, P3 review and manual workflows, and P6 pipeline and outcome views. |
+| **This Codex (desktop)** | Improve keyboard and narrow-screen usability in the existing lead and review flow. Define the loading, empty, sign-in, and access-denied states for the workspace UI. | Frontend implementation in `app/src/`, including workspace and invitations, lead import screens, review and schedule, provider connection screens, and outcome views. Use the [app flow](03-APP-FLOW.md) and [design direction](design/DESIGN.md). |
+| **Other Codex (browser)** | Run the P0 identity feasibility check, document the session and membership contract, and implement the P1 workspace boundary. Capture Gmail and Workers AI feasibility as part of P0. | All non-frontend development, including the Worker and D1 migrations, API contracts, lead import and research, Gmail and AI integrations, dispatch safety, and staging and release implementation. |
+| **Antigravity** | Review the current prototype and the two first PRs. Check the approval and edit-invalidation flow, keyboard and mobile behavior, and workspace isolation as soon as the auth branch is ready. | Primary reviewer and QA owner across frontend and backend. Review diffs, record findings and reproduction steps, rerun fixes, and assess release evidence. The implementation owner fixes findings. |
 
-## First pull requests
+## First branches and checks
 
-| Agent | Branch | Ready for review when |
+| Agent | Branch | Ready for handoff when |
 |---|---|---|
-| Desktop Codex | `p1/identity-workspace` | The session and workspace contract is documented. Once the auth approach is verified, show that a user cannot access another workspace and the loopback demo still runs. Own `app/worker/index.ts` and allocate new migration numbers. |
-| Browser Codex | `p0/provider-and-import` | Provider requirements and unresolved decisions are recorded with sources. CSV import rules have a small test or fixtures for bad input and duplicate rows. Keep early code in a service module and colocated tests. Persist imports after the tenant boundary merges. |
-| Antigravity | `p1/workspace-ui` | One existing interaction improves with keyboard and mobile proof. Sign-in, empty, denied, and loading states are specified. Wire live session and workspace selection after the contract merges. Own `app/src/` and coordinate edits to `app/tests/workflow.spec.ts` with desktop Codex. |
+| Desktop Codex | `p1/workspace-ui` | The first UI improvement passes keyboard and mobile checks. Workspace states are documented and ready for the browser Codex API contract. Wire live session handling after the contract merges. |
+| Browser Codex | `p1/identity-workspace` | The PR documents session shape, permissions, and error responses. Tests show cross-workspace access is denied and the loopback demo still runs. Browser Codex owns `app/worker/index.ts`, `app/migrations/`, and backend tests. |
+| Antigravity | Review both PR branches | Report actionable findings with severity, reproduction, and expected behavior. Record the commit and checks reviewed. Use a separate branch only when a review needs a reproducible test or a checked-in note. |
 
 ## Hand-offs and merge order
 
-1. Desktop Codex posts the session and workspace contract in its pull request. Browser Codex posts proposed import and provider interfaces there or links its own pull request. Antigravity uses those contracts for UI states and flags missing fields before the frontend is wired.
-2. The feasibility notes, standalone validation tests, and existing UI improvements can land independently. Merge the tenant boundary before workspace-backed imports, live workspace UI, or Gmail integration. Desktop Codex coordinates any shared Worker, D1, or release configuration edits.
-3. Complete manual review and approvals before connected Gmail. Merge verified Gmail replies and suppression before scheduled sending. Desktop Codex runs the integrated workflow and records remaining gates in the implementation plan.
-4. In each pull request, record the workstream, files touched, contract changes, verification results, and any dependency still open. Use synthetic data. Start work on separate branches and avoid editing a shared file while its owner has an open change.
+1. Browser Codex posts the API contract early. Desktop Codex reviews the fields and response states it needs for the UI. Antigravity checks the contract and both changes against the implementation plan.
+2. Existing-workflow UI fixes can land independently. Merge the tenant boundary before wiring live workspace selection or persisting imports. Desktop Codex owns UI workflow test edits in `app/tests/workflow.spec.ts` and coordinates shared test changes with Browser Codex.
+3. Complete manual review and approvals before connected Gmail. Verify replies and suppression before scheduled sending. Browser Codex prepares staging and release evidence. Antigravity reviews it with Desktop Codex and Browser Codex before pilot rollout.
+4. Each implementation PR records the workstream, changed contracts, verification, and blockers. Each review records findings or the checks that passed. Use separate branches and synthetic data.
 
 ## Verification
 
-Desktop Codex runs TypeScript, API tests, and the Worker dry-run build on integration. Browser Codex runs the relevant validation, adapter, and API tests. Antigravity runs Playwright and records keyboard and responsive checks. Require the existing approval, reload, and edit-invalidation workflow to pass before the first integrated merge.
+Desktop Codex runs TypeScript, the build, and Playwright for frontend changes. Browser Codex runs TypeScript, API and adapter tests, and the Worker dry-run build. Antigravity independently verifies the integrated workflow and tracks unresolved findings. The approval, reload, and edit-invalidation workflow must pass before the integrated merge.
