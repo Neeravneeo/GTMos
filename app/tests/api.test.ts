@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { readFileSync } from "node:fs";
-import app from "../worker/index";
+import app, { createApp } from "../worker/index";
 import { demoAllowed } from "../worker/validation";
 let mf: Miniflare, db: D1Database;
 const path = "/api/workspaces/local-demo";
@@ -48,9 +48,13 @@ beforeAll(async () => {
     }),
   );
   db = (await mf.getD1Database("DB")) as unknown as D1Database;
-  const sql = readFileSync("migrations/0001_initial.sql", "utf8");
-  for (const statement of sql.split(/(?<=;)\r?\n(?=(?:CREATE|INSERT|PRAGMA))/))
-    if (statement.trim()) await db.prepare(statement).run();
+  for (const file of ["0001_initial.sql", "0002_memberships.sql"]) {
+    const sql = readFileSync(`migrations/${file}`, "utf8");
+    for (const statement of sql.split(
+      /(?<=;)\r?\n(?=(?:CREATE|INSERT|PRAGMA))/,
+    ))
+      if (statement.trim()) await db.prepare(statement).run();
+  }
 });
 afterAll(async () => {
   await mf?.dispose();
@@ -345,5 +349,128 @@ describe("D1 approval and tenant boundaries", () => {
     expect(
       (await call(path + "/messages/test/send-now", "POST", {})).status,
     ).toBe(404);
+  });
+});
+
+describe("Authenticated workspace boundary", () => {
+  const origin = "https://workspace.example";
+  const worker = createApp(async (request) => {
+    const id = request.headers.get("X-Test-Identity");
+    return id ? { id, name: id } : null;
+  });
+
+  function request(
+    route: string,
+    user?: string,
+    method = "GET",
+    body?: unknown,
+    requestOrigin = origin,
+  ) {
+    const headers = new Headers({ Origin: requestOrigin });
+    if (user) headers.set("X-Test-Identity", user);
+    if (body) headers.set("Content-Type", "application/json");
+    return worker.fetch(
+      new Request(origin + route, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+      { DB: db, LOCAL_DEMO: "false", ASSETS: {} as Fetcher },
+    );
+  }
+
+  beforeAll(async () => {
+    for (const [id, name] of [
+      ["workspace-a", "Workspace A"],
+      ["workspace-b", "Workspace B"],
+    ])
+      await db
+        .prepare("INSERT INTO workspaces VALUES (?, ?)")
+        .bind(id, name)
+        .run();
+    for (const record of [
+      ["workspace-a", "alice", "member", "active"],
+      ["workspace-a", "viewer", "viewer", "active"],
+      ["workspace-b", "alice", "member", "revoked"],
+      ["workspace-b", "bob", "owner", "active"],
+    ])
+      await db
+        .prepare("INSERT INTO memberships VALUES (?, ?, ?, ?)")
+        .bind(...record)
+        .run();
+  });
+
+  it("lists active memberships and distinguishes missing identity from forbidden access", async () => {
+    const anonymous = await request("/api/session");
+    expect(anonymous.status).toBe(401);
+    const session = await request("/api/session", "alice");
+    expect(await session.json()).toEqual({
+      mode: "authenticated",
+      user: { id: "alice", name: "alice" },
+      workspaces: [{ id: "workspace-a", name: "Workspace A", role: "member" }],
+    });
+    for (const id of ["workspace-b", "unknown", "local-demo"])
+      expect(
+        (await request(`/api/workspaces/${id}/leads`, "alice")).status,
+      ).toBe(403);
+    expect((await request("/api/workspaces/workspace-a/leads")).status).toBe(
+      401,
+    );
+    expect(
+      (
+        await app.fetch(
+          new Request(origin + "/api/session", {
+            headers: { "X-Test-Identity": "alice" },
+          }),
+          { DB: db, LOCAL_DEMO: "false", ASSETS: {} as Fetcher },
+        )
+      ).status,
+    ).toBe(401);
+  });
+
+  it("scopes reads and writes, denies cross-origin mutations and blocks connected approvals", async () => {
+    const a = "/api/workspaces/workspace-a";
+    const b = "/api/workspaces/workspace-b";
+    const lead = {
+      name: "Synthetic Lead",
+      company: "Example",
+      email: "lead@example.com",
+      linkedin: "",
+    };
+    expect((await request(a + "/leads", "viewer")).status).toBe(200);
+    expect((await request(a + "/leads", "viewer", "POST", lead)).status).toBe(
+      403,
+    );
+    expect(
+      (
+        await request(
+          a + "/leads",
+          "alice",
+          "POST",
+          lead,
+          "https://other.example",
+        )
+      ).status,
+    ).toBe(403);
+    expect((await request(b + "/leads", "alice", "POST", lead)).status).toBe(
+      403,
+    );
+    const created = await request(a + "/leads", "alice", "POST", lead);
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    expect(await (await request(a + "/leads", "alice")).json()).toEqual([
+      expect.objectContaining({ id }),
+    ]);
+    expect(await (await request(b + "/leads", "bob")).json()).toEqual([]);
+    expect(
+      (await request(b + "/messages", "bob", "POST", draft(id))).status,
+    ).toBe(404);
+    expect(
+      (
+        await request(b + "/messages/unknown/%61pprove", "bob", "POST", {
+          revision: 1,
+        })
+      ).status,
+    ).toBe(403);
   });
 });

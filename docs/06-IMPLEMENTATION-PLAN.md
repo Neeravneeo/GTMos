@@ -34,7 +34,7 @@ Pick up one slice per branch from current `main`. Keep a single active owner for
 | P6 Outcomes and polish | Build pipeline, CSV export, time saved, qualifying replies, booked meetings, and ORYZO accessibility review. | P3 for baseline, P5 for connected outcomes | Cohort and workspace isolation, auditable outcomes, keyboard and mobile checks. |
 | P7 Pilot release | Bind isolated staging and production resources, rehearse deployment, backup, restore, rollback, and pause. | P0–P6 release evidence | Tested restore and pause, reviewed privacy and provider gates, agreed cohort and spend. |
 
-The next implementation change is P0/P1. Work on the existing workspace middleware and append migrations instead of replacing the prototype or rewriting `0001_initial.sql`.
+The [P1 identity API contract](P1-IDENTITY-API.md) records the synthetic session and workspace membership checks. Local D1 tests cover two-workspace isolation, revoked memberships, viewer write denial, and fail-closed behavior without a session resolver. The P0 Better Auth and Google OIDC adapter verification remains open, along with P1 invitations and membership administration.
 
 ## Release sequence
 
