@@ -34,7 +34,7 @@ try {
     );
     for (const statement of sql
       .trim()
-      .split(/(?<=;)\r?\n(?=(?:CREATE|INSERT|PRAGMA))/))
+      .split(/(?<=;)\r?\n(?=(?:ALTER|CREATE|INSERT|PRAGMA))/))
       await db.prepare(statement).run();
   }
   await migrate("0001_initial.sql");
@@ -45,6 +45,8 @@ try {
     .run();
   await migrate("0002_memberships.sql");
   await migrate("0003_auth_sessions.sql");
+  await migrate("0004_workspace_lifecycle.sql");
+  await migrate("0005_lead_imports.sql");
   await migrate("0006_contact_facts.sql");
   assert.equal(
     await db
@@ -87,7 +89,9 @@ try {
     /SEARCH memberships USING INDEX/,
   );
   await db
-    .prepare("INSERT INTO workspaces VALUES ('w','Synthetic workspace')")
+    .prepare(
+      "INSERT INTO workspaces(id,name) VALUES ('w','Synthetic workspace')",
+    )
     .run();
   await db
     .prepare(

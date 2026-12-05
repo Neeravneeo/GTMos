@@ -1,4 +1,6 @@
 import contactRoutes from "./contact-facts";
+import importRoutes from "./imports";
+import workspaceRoutes from "./workspaces";
 import { resolveSession } from "./session";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -32,6 +34,8 @@ const handleError: import("hono").ErrorHandler<AppEnv> = (e, c) =>
   );
 app.onError(handleError);
 app.route("/",contactRoutes);
+app.route("/", importRoutes);
+app.route("/", workspaceRoutes);
 const base = "/api/workspaces/:workspace";
 app.get(`${base}/leads`, async (c) =>
   c.json(
