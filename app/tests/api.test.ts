@@ -1,7 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { makeSignature } from "better-auth/crypto";
+import { sessionAuth } from "../worker/session";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { readFileSync } from "node:fs";
-import app from "../worker/index";
+import app, { createApp } from "../worker/index";
 import { demoAllowed } from "../worker/validation";
 let mf: Miniflare, db: D1Database;
 const path = "/api/workspaces/local-demo";
@@ -48,9 +50,17 @@ beforeAll(async () => {
     }),
   );
   db = (await mf.getD1Database("DB")) as unknown as D1Database;
-  const sql = readFileSync("migrations/0001_initial.sql", "utf8");
-  for (const statement of sql.split(/(?<=;)\r?\n(?=(?:CREATE|INSERT|PRAGMA))/))
-    if (statement.trim()) await db.prepare(statement).run();
+  for (const file of [
+    "0001_initial.sql",
+    "0002_memberships.sql",
+    "0003_auth_sessions.sql",
+  ]) {
+    const sql = readFileSync(`migrations/${file}`, "utf8");
+    for (const statement of sql.split(
+      /(?<=;)\r?\n(?=(?:CREATE|INSERT|PRAGMA))/,
+    ))
+      if (statement.trim()) await db.prepare(statement).run();
+  }
 });
 afterAll(async () => {
   await mf?.dispose();
@@ -346,4 +356,323 @@ describe("D1 approval and tenant boundaries", () => {
       (await call(path + "/messages/test/send-now", "POST", {})).status,
     ).toBe(404);
   });
+});
+
+describe("Authenticated workspace boundary", () => {
+  const origin = "https://workspace.example";
+  const worker = createApp(async (request) => {
+    const id = request.headers.get("X-Test-Identity");
+    return id ? { id, name: id } : null;
+  });
+
+  function request(
+    route: string,
+    user?: string,
+    method = "GET",
+    body?: unknown,
+    requestOrigin = origin,
+  ) {
+    const headers = new Headers({ Origin: requestOrigin });
+    if (user) headers.set("X-Test-Identity", user);
+    if (body) headers.set("Content-Type", "application/json");
+    return worker.fetch(
+      new Request(origin + route, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+      { DB: db, LOCAL_DEMO: "false", ASSETS: {} as Fetcher },
+    );
+  }
+
+  beforeAll(async () => {
+    for (const [id, name] of [
+      ["workspace-a", "Workspace A"],
+      ["workspace-b", "Workspace B"],
+    ])
+      await db
+        .prepare("INSERT INTO workspaces VALUES (?, ?)")
+        .bind(id, name)
+        .run();
+    for (const record of [
+      ["workspace-a", "alice", "member", "active"],
+      ["workspace-a", "viewer", "viewer", "active"],
+      ["workspace-b", "alice", "member", "revoked"],
+      ["workspace-b", "bob", "owner", "active"],
+    ])
+      await db
+        .prepare("INSERT INTO memberships VALUES (?, ?, ?, ?)")
+        .bind(...record)
+        .run();
+  });
+
+  it("lists active memberships and distinguishes missing identity from forbidden access", async () => {
+    const anonymous = await request("/api/session");
+    expect(anonymous.status).toBe(401);
+    const session = await request("/api/session", "alice");
+    expect(await session.json()).toEqual({
+      mode: "authenticated",
+      user: { id: "alice", name: "alice" },
+      workspaces: [{ id: "workspace-a", name: "Workspace A", role: "member" }],
+    });
+    for (const id of ["workspace-b", "unknown", "local-demo"])
+      expect(
+        (await request(`/api/workspaces/${id}/leads`, "alice")).status,
+      ).toBe(403);
+    expect((await request("/api/workspaces/workspace-a/leads")).status).toBe(
+      401,
+    );
+    expect(
+      (
+        await app.fetch(
+          new Request(origin + "/api/session", {
+            headers: { "X-Test-Identity": "alice" },
+          }),
+          { DB: db, LOCAL_DEMO: "false", ASSETS: {} as Fetcher },
+        )
+      ).status,
+    ).toBe(401);
+  });
+
+  it("scopes reads and writes, denies cross-origin mutations and blocks connected approvals", async () => {
+    const a = "/api/workspaces/workspace-a";
+    const b = "/api/workspaces/workspace-b";
+    const lead = {
+      name: "Synthetic Lead",
+      company: "Example",
+      email: "lead@example.com",
+      linkedin: "",
+    };
+    expect((await request(a + "/leads", "viewer")).status).toBe(200);
+    expect((await request(a + "/leads", "viewer", "POST", lead)).status).toBe(
+      403,
+    );
+    expect(
+      (
+        await request(
+          a + "/leads",
+          "alice",
+          "POST",
+          lead,
+          "https://other.example",
+        )
+      ).status,
+    ).toBe(403);
+    expect((await request(b + "/leads", "alice", "POST", lead)).status).toBe(
+      403,
+    );
+    const created = await request(a + "/leads", "alice", "POST", lead);
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    expect(await (await request(a + "/leads", "alice")).json()).toEqual([
+      expect.objectContaining({ id }),
+    ]);
+    expect(await (await request(b + "/leads", "bob")).json()).toEqual([]);
+    expect(
+      (await request(b + "/messages", "bob", "POST", draft(id))).status,
+    ).toBe(404);
+    expect(
+      (
+        await request(b + "/messages/unknown/%61pprove", "bob", "POST", {
+          revision: 1,
+        })
+      ).status,
+    ).toBe(403);
+  });
+});
+
+it("checks signed sessions against current D1 expiry, revocation and membership", async () => {
+  const baseURL = "https://workspace.example";
+  const secret = crypto.randomUUID() + crypto.randomUUID();
+  const ctx = await sessionAuth(db, baseURL, secret).$context;
+  const user = await ctx.internalAdapter.createUser(
+    {
+      name: "Session fixture",
+      email: "fixture@example.com",
+      emailVerified: true,
+    },
+    { method: "oauth" },
+  );
+  const env = {
+    DB: db,
+    ASSETS: {} as Fetcher,
+    LOCAL_DEMO: "false",
+    BETTER_AUTH_URL: baseURL,
+    BETTER_AUTH_SECRET: secret,
+  };
+  const signIn = async () => {
+    const session = await ctx.internalAdapter.createSession(user.id);
+    const signature = await makeSignature(session.token, secret);
+    return {
+      session,
+      cookie:
+        ctx.authCookies.sessionToken.name +
+        "=" +
+        session.token +
+        "." +
+        signature,
+    };
+  };
+  const get = (cookie: string, path = "/api/session") =>
+    app.fetch(new Request(baseURL + path, { headers: { cookie } }), env);
+  const active = await signIn();
+  await db
+    .prepare("INSERT INTO memberships VALUES (?, ?, 'viewer', 'active')")
+    .bind("workspace-a", user.id)
+    .run();
+  expect(await (await get(active.cookie)).json()).toMatchObject({
+    mode: "authenticated",
+    user: { id: user.id },
+    workspaces: [{ id: "workspace-a", role: "viewer" }],
+  });
+  expect(
+    (await get(active.cookie, "/api/workspaces/workspace-a/leads")).status,
+  ).toBe(200);
+  await db
+    .prepare("UPDATE memberships SET status='revoked' WHERE user_id=?")
+    .bind(user.id)
+    .run();
+  expect(
+    (await get(active.cookie, "/api/workspaces/workspace-a/leads")).status,
+  ).toBe(403);
+  expect((await get(active.cookie + "x")).status).toBe(401);
+  await ctx.internalAdapter.deleteSession(active.session.token);
+  expect((await get(active.cookie)).status).toBe(401);
+  const expired = await signIn();
+  await db
+    .prepare("UPDATE auth_sessions SET expires_at=0 WHERE id=?")
+    .bind(expired.session.id)
+    .run();
+  expect((await get(expired.cookie)).status).toBe(401);
+});
+
+it("completes Google authorization and sign-out with a synthetic provider exchange", async () => {
+  const origin = "https://workspace.example";
+  const env = {
+    DB: db,
+    ASSETS: {} as Fetcher,
+    LOCAL_DEMO: "false",
+    BETTER_AUTH_URL: origin,
+    BETTER_AUTH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
+    GOOGLE_CLIENT_ID: "synthetic-client",
+    GOOGLE_CLIENT_SECRET: "synthetic-secret",
+  };
+  const post = (path: string, cookie = "") =>
+    app.fetch(
+      new Request(origin + path, {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          Cookie: cookie,
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+      }),
+      env,
+    );
+  const start = await post("/api/auth/google");
+  expect(start.status).toBe(200);
+  const authorization = new URL(((await start.json()) as { url: string }).url);
+  const callback = origin + "/api/auth/callback/google";
+  expect(authorization.origin).toBe("https://accounts.google.com");
+  expect(authorization.searchParams.get("redirect_uri")).toBe(callback);
+  expect(authorization.searchParams.get("scope")?.split(" ").sort()).toEqual([
+    "email",
+    "openid",
+    "profile",
+  ]);
+  expect(authorization.searchParams.get("code_challenge_method")).toBe("S256");
+  const state = authorization.searchParams.get("state");
+  expect(state).toBeTruthy();
+  const cookies = (response: Response) =>
+    response.headers
+      .getSetCookie()
+      .map((x) => x.split(";")[0])
+      .join("; ");
+  const { generateKeyPairSync, sign } = await import("node:crypto");
+  const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const encode = (x: unknown) =>
+    Buffer.from(JSON.stringify(x)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const payload =
+    encode({ alg: "RS256", kid: "fixture" }) +
+    "." +
+    encode({
+      iss: "https://accounts.google.com",
+      aud: env.GOOGLE_CLIENT_ID,
+      sub: "synthetic-subject",
+      email: "oidc@example.com",
+      email_verified: true,
+      name: "OIDC fixture",
+      iat: now,
+      exp: now + 300,
+    });
+  const jwt =
+    payload +
+    "." +
+    sign("sha256", Buffer.from(payload), keys.privateKey).toString("base64url");
+  const mock = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.href === "https://oauth2.googleapis.com/token")
+        return Response.json({
+          access_token: "fixture",
+          token_type: "Bearer",
+          expires_in: 300,
+          id_token: jwt,
+        });
+      if (url.href === "https://www.googleapis.com/oauth2/v3/certs")
+        return Response.json({
+          keys: [
+            {
+              ...keys.publicKey.export({ format: "jwk" }),
+              kid: "fixture",
+              alg: "RS256",
+            },
+          ],
+        });
+      throw new Error("Unexpected provider host " + url.host);
+    });
+  try {
+    const denied = await app.fetch(
+      new Request(callback + "?code=test&state=unknown", {
+        headers: { Cookie: cookies(start) },
+      }),
+      env,
+    );
+    expect(denied.headers.get("location")).not.toBe(origin + "/");
+    expect(cookies(denied)).not.toContain("session_token=");
+    expect(mock).not.toHaveBeenCalled();
+    const finish = await app.fetch(
+      new Request(callback + "?code=test&state=" + encodeURIComponent(state!), {
+        headers: { Cookie: cookies(start) },
+      }),
+      env,
+    );
+    expect(finish.headers.get("location")).toBe(origin + "/");
+    const cookie = cookies(finish);
+    const session = () =>
+      app.fetch(
+        new Request(origin + "/api/session", { headers: { Cookie: cookie } }),
+        env,
+      );
+    expect(await (await session()).json()).toMatchObject({
+      mode: "authenticated",
+      user: { name: "OIDC fixture" },
+      workspaces: [],
+    });
+    expect(
+      await db
+        .prepare(
+          "SELECT access_token,refresh_token,id_token FROM auth_accounts WHERE account_id=?",
+        )
+        .bind("synthetic-subject")
+        .first(),
+    ).toEqual({ access_token: null, refresh_token: null, id_token: null });
+    expect((await post("/api/auth/sign-out", cookie)).status).toBe(200);
+    expect((await session()).status).toBe(401);
+  } finally {
+    mock.mockRestore();
+  }
 });

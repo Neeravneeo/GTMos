@@ -1,20 +1,10 @@
+import { resolveSession } from "./session";
 import { Hono } from "hono";
 import { z } from "zod";
-import { demoAllowed, draftSchema, leadSchema } from "./validation";
-type Env = { DB: D1Database; LOCAL_DEMO: string; ASSETS: Fetcher };
-const app = new Hono<{ Bindings: Env }>();
-const workspace = "local-demo";
+import { draftSchema, leadSchema } from "./validation";
+import { type AppEnv, withIdentity } from "./identity";
+const app = new Hono<AppEnv>();
 app.use("/api/*", async (c, next) => {
-  c.header("Cache-Control", "no-store");
-  if (!demoAllowed(c.req.raw, c.env.LOCAL_DEMO))
-    return c.json(
-      {
-        code: "UNAUTHORIZED",
-        message:
-          "Local demo is disabled or this request is not from the local application.",
-      },
-      401,
-    );
   if (
     !["GET", "HEAD"].includes(c.req.method) &&
     !c.req.header("Content-Type")?.startsWith("application/json")
@@ -27,7 +17,7 @@ app.use("/api/*", async (c, next) => {
     return c.json({ code: "TOO_LARGE", message: "Request is too large." }, 413);
   await next();
 });
-app.onError((e, c) =>
+const handleError: import("hono").ErrorHandler<AppEnv> = (e, c) =>
   c.json(
     {
       code: "REQUEST_FAILED",
@@ -38,21 +28,8 @@ app.onError((e, c) =>
       requestId: crypto.randomUUID(),
     },
     e instanceof SyntaxError ? 400 : 500,
-  ),
-);
-app.get("/api/session", (c) =>
-  c.json({
-    workspace: { id: workspace, name: "Local demo workspace" },
-    actor: "Local demo owner",
-    mode: "local-demo",
-    sender: "owner@example.com",
-  }),
-);
-app.use("/api/workspaces/:workspace/*", async (c, next) => {
-  if (c.req.param("workspace") !== workspace)
-    return c.json({ code: "NOT_FOUND", message: "Workspace not found." }, 404);
-  await next();
-});
+  );
+app.onError(handleError);
 const base = "/api/workspaces/:workspace";
 app.get(`${base}/leads`, async (c) =>
   c.json(
@@ -60,7 +37,7 @@ app.get(`${base}/leads`, async (c) =>
       await c.env.DB.prepare(
         "SELECT * FROM leads WHERE workspace_id=? ORDER BY created_at DESC,id",
       )
-        .bind(workspace)
+        .bind(c.var.workspaceId)
         .all()
     ).results,
   ),
@@ -84,7 +61,7 @@ app.post(`${base}/leads`, async (c) => {
     "INSERT INTO leads(workspace_id,id,name,company,email,linkedin,created_at) VALUES(?,?,?,?,?,?,?)",
   )
     .bind(
-      workspace,
+      c.var.workspaceId,
       lead.id,
       lead.name,
       lead.company,
@@ -101,7 +78,7 @@ app.get(`${base}/messages`, async (c) =>
       await c.env.DB.prepare(
         "SELECT m.*,l.name,l.company FROM messages m JOIN leads l ON l.workspace_id=m.workspace_id AND l.id=m.lead_id WHERE m.workspace_id=? ORDER BY m.rowid DESC",
       )
-        .bind(workspace)
+        .bind(c.var.workspaceId)
         .all()
     ).results,
   ),
@@ -112,7 +89,7 @@ app.get(`${base}/schedule`, async (c) =>
       await c.env.DB.prepare(
         "SELECT * FROM messages WHERE workspace_id=? AND approved_revision=revision ORDER BY planned_at",
       )
-        .bind(workspace)
+        .bind(c.var.workspaceId)
         .all()
     ).results,
   ),
@@ -123,7 +100,7 @@ app.get(`${base}/activity`, async (c) =>
       await c.env.DB.prepare(
         "SELECT * FROM activity WHERE workspace_id=? ORDER BY id DESC LIMIT 100",
       )
-        .bind(workspace)
+        .bind(c.var.workspaceId)
         .all()
     ).results,
   ),
@@ -164,7 +141,7 @@ for (const method of ["post", "put"] as const)
       const lead = await c.env.DB.prepare(
         "SELECT * FROM leads WHERE workspace_id=? AND id=?",
       )
-        .bind(workspace, d.lead_id)
+        .bind(c.var.workspaceId, d.lead_id)
         .first<{ email: string; linkedin: string }>();
       if (!lead)
         return c.json({ code: "NOT_FOUND", message: "Lead not found." }, 404);
@@ -183,7 +160,7 @@ for (const method of ["post", "put"] as const)
           "INSERT INTO messages(workspace_id,id,lead_id,sender,recipient,channel,subject,body,planned_at,timezone,local_time) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
         )
           .bind(
-            workspace,
+            c.var.workspaceId,
             id,
             d.lead_id,
             d.sender,
@@ -215,7 +192,7 @@ for (const method of ["post", "put"] as const)
             d.planned_at,
             d.timezone,
             d.local_time,
-            workspace,
+            c.var.workspaceId,
             id,
             d.revision,
           )
@@ -224,7 +201,7 @@ for (const method of ["post", "put"] as const)
           const exists = await c.env.DB.prepare(
             "SELECT id FROM messages WHERE workspace_id=? AND id=?",
           )
-            .bind(workspace, id)
+            .bind(c.var.workspaceId, id)
             .first();
           return c.json(
             {
@@ -241,13 +218,21 @@ for (const method of ["post", "put"] as const)
         await c.env.DB.prepare(
           "SELECT * FROM messages WHERE workspace_id=? AND id=?",
         )
-          .bind(workspace, id)
+          .bind(c.var.workspaceId, id)
           .first(),
         method === "post" ? 201 : 200,
       );
     },
   );
 app.post(`${base}/messages/:id/approve`, async (c) => {
+  if (c.var.identity)
+    return c.json(
+      {
+        code: "FORBIDDEN",
+        message: "Workspace approval policy is unavailable.",
+      },
+      403,
+    );
   const parsed = z
     .object({ revision: z.number().int().positive() })
     .strict()
@@ -260,7 +245,7 @@ app.post(`${base}/messages/:id/approve`, async (c) => {
   const row = await c.env.DB.prepare(
     "SELECT * FROM messages WHERE workspace_id=? AND id=?",
   )
-    .bind(workspace, c.req.param("id"))
+    .bind(c.var.workspaceId, c.req.param("id"))
     .first<{
       revision: number;
       planned_at: string;
@@ -286,7 +271,7 @@ app.post(`${base}/messages/:id/approve`, async (c) => {
   )
     .bind(
       new Date().toISOString(),
-      workspace,
+      c.var.workspaceId,
       c.req.param("id"),
       parsed.data.revision,
       new Date().toISOString(),
@@ -312,4 +297,9 @@ app.all("/api/*", (c) =>
   ),
 );
 app.get("*", (c) => c.env.ASSETS.fetch(c.req.raw));
-export default app;
+export function createApp(
+  resolveIdentity?: Parameters<typeof withIdentity>[1],
+) {
+  return withIdentity(app, resolveIdentity).onError(handleError);
+}
+export default createApp(resolveSession);
