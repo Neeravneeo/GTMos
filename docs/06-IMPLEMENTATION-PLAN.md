@@ -95,6 +95,7 @@ Suggested recruitment approach: begin with one accessible service subsegment, th
 **Acceptance tests:** Tenant A cannot access tenant B by guessing IDs, modifying URLs, switching exports, or calling APIs directly. Last-owner removal fails. Expired invitation fails. Keyboard access and narrow-screen layouts work. Authentication token never appears in logs or frontend storage.
 
 ## Phase 2 — Leads and source-backed research
+P2.2 adds the [CSV preview and apply API](browser-codex-tasks/P2-LEADS-RESEARCH.md#csv-api). Ephemeral D1 tests cover malformed and mixed CSV, simultaneous confirmation, competing previews and cross-workspace access.
 
 **Build:** Editable offer facts, account/contact tables, manual entry, bounded CSV preview/import, lead detail, campaign target criteria, and research from user-provided public URLs. Add safe outbound fetch validation, source cards, partial results, unknown fields, and quota reservations. Implement typed AI adapter and bounded extraction calls.
 

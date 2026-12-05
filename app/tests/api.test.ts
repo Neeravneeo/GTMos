@@ -54,6 +54,7 @@ beforeAll(async () => {
     "0001_initial.sql",
     "0002_memberships.sql",
     "0003_auth_sessions.sql",
+    "0005_lead_imports.sql",
   ]) {
     const sql = readFileSync(`migrations/${file}`, "utf8");
     for (const statement of sql.split(
@@ -406,6 +407,64 @@ describe("Authenticated workspace boundary", () => {
         .run();
   });
 
+  it("previews mixed CSV rows and applies confirmed rows once under concurrency", async () => {
+    const path = "/api/workspaces/workspace-a/imports";
+    const csv =
+      'name,company,email\r\n"Example, Person",Acme,import@example.com\r\nDuplicate,Acme,IMPORT@example.com\r\nInvalid,Acme,bad';
+    const preview = await request(path + "/preview", "alice", "POST", { csv });
+    expect(preview.status).toBe(201);
+    const { id, rows } = (await preview.json()) as {
+      id: string;
+      rows: { status: string }[];
+    };
+    expect(rows.map((r) => r.status)).toEqual([
+      "ready",
+      "duplicate",
+      "invalid",
+    ]);
+    const second = (await (
+      await request(path + "/preview", "alice", "POST", { csv })
+    ).json()) as { id: string };
+    // Use a separate workspace for the foreign request.
+    expect(
+      (
+        await request(
+          "/api/workspaces/workspace-b/imports/" + id + "/apply",
+          "bob",
+          "POST",
+          {},
+        )
+      ).status,
+    ).toBe(404);
+    const apply = async (id: string) =>
+      (await (
+        await request(path + "/" + id + "/apply", "alice", "POST", {})
+      ).json()) as { rows: { status: string }[] };
+    const [first, retry, competing] = await Promise.all([
+      apply(id),
+      apply(id),
+      apply(second.id),
+    ]);
+    expect(first).toEqual(retry);
+    expect([first.rows[0].status, competing.rows[0].status].sort()).toEqual([
+      "created",
+      "duplicate",
+    ]);
+    expect(
+      (
+        await request(path + "/preview", "alice", "POST", {
+          csv: 'name,company,email\n"unfinished',
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await request(path + "/preview", "viewer", "POST", { csv })).status,
+    ).toBe(403);
+    await db
+      .prepare("DELETE FROM leads WHERE workspace_id=? AND email=?")
+      .bind("workspace-a", "import@example.com")
+      .run();
+  });
   it("lists active memberships and distinguishes missing identity from forbidden access", async () => {
     const anonymous = await request("/api/session");
     expect(anonymous.status).toBe(401);
