@@ -10,3 +10,9 @@ Start workspace-backed work after P1. Pure parser tests and fixtures can start e
 - [ ] **P2.4 — AI extraction.** Add a typed adapter after P0.4 passes. Validate outputs and require supporting evidence for any saved claim. Treat page text as untrusted input, reserve quotas before calls, and return understandable provider or quota errors.
 
 **Handoff:** Give Desktop Codex the lead detail, import preview/apply, and research status contracts. Antigravity verifies deduplication, isolation, and unsupported claims stay unknown.
+
+### Lead detail and offer facts
+
+Within an authorized workspace, GET `accounts` lists accounts and GET `leads/{id}` returns the lead with account ID, job title and notes. PATCH that lead with job_title and/or notes. Existing names, companies and contact endpoints retain their original values. Company matching trims whitespace and ignores ASCII case inside the workspace. Contact indexes use trimmed, lowercased email and LinkedIn values. Legacy duplicate contacts keep separate IDs.
+
+GET `offer-facts` returns the latest version or version zero with empty facts. Owners and admins can PUT a full replacement with the observed version. A stale edit returns 409. Optional fields include service_offer, buyer_problem, delivery_scope, portfolio_urls, target_company_criteria, buyer_roles, geographies, exclusions and desired_next_step. Each proof point requires claim, HTTPS source_url and confirmed=true. Every successful update appends a version.
