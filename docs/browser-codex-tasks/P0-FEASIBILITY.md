@@ -36,3 +36,16 @@ From `app/`, run `node scripts/check-ai-feasibility.mjs --self-test`. Offline fi
 Cloudflare publishes 10,000 free neurons per account per day. The probe model is priced at 25,608 neurons per million input tokens and 75,147 per million output tokens. At those rates 32 generated tokens consume about 2.40 neurons plus input usage. A paid account can incur overages once the shared allowance is exhausted. [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 
 The live command stopped before inference because the account ID and token were absent. Actual output quality, token counts, neuron usage, and account quota responses remain unmeasured. The REST probe runs outside a Worker, so Worker CPU measurement requires a separate runtime check.
+
+### P0.5 local runtime measurements
+
+From app/, build the Worker and run `node scripts/check-session-runtime.mjs --measure`. Local elapsed milliseconds on 2026-12-05, 20 sequential observations after one warmup per operation:
+
+| Operation | Median | p95 |
+|---|---:|---:|
+| Signed session API through the bundled Worker | 4.07 | 6.01 |
+| Indexed membership lookup through local D1 | 5.96 | 8.15 |
+| Synthetic token AES-GCM encryption and decryption via Node WebCrypto | 0.15 | 0.30 |
+| Single-row claim on a disposable local job table | 4.61 | 5.30 |
+
+Times include local scheduling and binding overhead. The job fixture measures a database operation only. Confirm the account's CPU limit, remote D1 rows read/written and invocation CPU via staging telemetry before comparing against the planned 10 ms free-tier CPU budget or authorizing a paid tier. No remote resources were provisioned.

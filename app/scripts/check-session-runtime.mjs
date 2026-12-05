@@ -108,6 +108,74 @@ try {
     { id: "w", name: "Synthetic workspace", role: "viewer" },
   ]);
   assert.equal((await get("/api/workspaces/w/leads")).status, 200);
+  if (process.argv.includes("--measure")) {
+    const key = await crypto.subtle.generateKey(
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"],
+    );
+    const plaintext = new TextEncoder().encode("synthetic-test-token");
+    await db
+      .prepare(
+        "CREATE TABLE probe_jobs (id INTEGER PRIMARY KEY, claimed INTEGER NOT NULL DEFAULT 0)",
+      )
+      .run();
+    await db.batch(
+      Array.from({ length: 21 }, (_, i) =>
+        db.prepare("INSERT INTO probe_jobs(id) VALUES (?)").bind(i),
+      ),
+    );
+    async function measure(label, operation) {
+      const samples = [];
+      for (let i = 0; i < 21; i++) {
+        const start = performance.now();
+        await operation();
+        if (i) samples.push(performance.now() - start);
+      }
+      samples.sort((a, b) => a - b);
+      console.log(label, "local elapsed ms", {
+        median: samples[9].toFixed(2),
+        p95: samples[18].toFixed(2),
+      });
+    }
+    await measure("session API", async () =>
+      assert.equal((await (await get("/api/session")).json()).user.id, "u"),
+    );
+    await measure("D1 membership", async () =>
+      assert.equal(
+        await db
+          .prepare(
+            "SELECT role FROM memberships WHERE workspace_id=? AND user_id=? AND status='active'",
+          )
+          .bind("w", "u")
+          .first("role"),
+        "viewer",
+      ),
+    );
+    await measure("Node WebCrypto token round trip", async () => {
+      const params = {
+        name: "AES-GCM",
+        iv: crypto.getRandomValues(new Uint8Array(12)),
+      };
+      const ciphertext = await crypto.subtle.encrypt(params, key, plaintext);
+      assert.deepEqual(
+        new Uint8Array(await crypto.subtle.decrypt(params, key, ciphertext)),
+        plaintext,
+      );
+    });
+    await measure("D1 bounded job claim", async () =>
+      assert.equal(
+        (
+          await db
+            .prepare(
+              "UPDATE probe_jobs SET claimed=1 WHERE id=(SELECT id FROM probe_jobs WHERE claimed=0 ORDER BY id LIMIT 1) AND claimed=0",
+            )
+            .run()
+        ).meta.changes,
+        1,
+      ),
+    );
+  }
   await db.prepare("UPDATE auth_sessions SET expires_at=0 WHERE id='s'").run();
   assert.equal((await get("/api/session")).status, 401);
   console.log(
