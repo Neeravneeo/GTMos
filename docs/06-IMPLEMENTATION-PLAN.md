@@ -61,6 +61,7 @@ Once the session contract is available, wire four distinct workspace states. Sho
 User-confirmed requirements outrank proposals. A coding agent must raise material scope or cost conflicts rather than silently enabling paid services or replacing connected workflows with manual-only features. Original vision material in `sources/` is historical input, not a second competing specification.
 
 ## Phase 0 — Resolve feasibility before promising automation
+[P0.5 runtime measurements](browser-codex-tasks/P0-FEASIBILITY.md#p05-local-runtime-measurements) cover the four local probes. Deployed CPU and quota evidence requires an approved test account.
 The [P0.4 model and budget check](browser-codex-tasks/P0-FEASIBILITY.md#p04-workers-ai-feasibility) records the supported JSON Mode probe, its output cap, and the pending test-account measurement.
 
 The [P0.3 feasibility record](browser-codex-tasks/P0-FEASIBILITY.md#p03-evidence-and-pilot-gates) confirms method-level Gmail scope support and records the outstanding test-mailbox consent, revocation, and cohort checks.
