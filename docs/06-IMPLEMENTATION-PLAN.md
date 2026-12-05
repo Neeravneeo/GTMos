@@ -36,6 +36,12 @@ Pick up one slice per branch from current `main`. Keep a single active owner for
 
 The [P1 identity API contract](P1-IDENTITY-API.md) records the synthetic session and workspace membership checks. Local D1 tests cover two-workspace isolation, revoked memberships, viewer write denial, and fail-closed behavior without a session resolver. The bundled Worker verified Better Auth cookie reads and expiry through Drizzle and local D1. API tests verified revocation and stale membership. The migration rehearsal retained an existing lead and confirmed indexed membership lookup. Initiation, callback and logout passed a synthetic Google exchange. Live Google consent, Worker CPU measurements, invitations, and membership administration remain open.
 
+### P1 frontend handoff
+
+The `p1/workspace-ui` slice improves the existing Leads and Review workflow. Keyboard focus follows the Add lead action, the saved lead, the draft editor, and the exact saved review. The mobile navigation closes on Escape and returns focus to its toggle. Verification passed for typecheck, six API tests, the Worker dry-run build, and Playwright through approval, reload, and revision invalidation, including keyboard navigation at 390px.
+
+Once the session contract is available, wire four distinct workspace states. Show a loading status while session or membership is being checked. Show workspace creation when a signed-in user has no workspaces. Send a signed-out user to sign-in with a safe return path. On access denied, clear the previous workspace data and offer the workspace chooser. Live sign-in and membership checks remain gated on the Browser Codex API contract.
+
 ## Release sequence
 
 1. Merge verified work to GitHub. From a fresh install in `app/`, run typecheck, API tests, the Worker dry-run build, and the Playwright workflow.

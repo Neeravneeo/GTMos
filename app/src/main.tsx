@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 type Lead = {
@@ -63,6 +63,15 @@ function initialTime() {
 function App() {
   const [editorEpoch, setEditorEpoch] = useState(0);
   const unsaved = useRef(false);
+  const nextFocus = useRef<string | null>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const leadName = useRef<HTMLInputElement>(null);
+  const leadEmail = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (!nextFocus.current) return;
+    document.getElementById(nextFocus.current)?.focus();
+    nextFocus.current = null;
+  });
   function discard() {
     if (unsaved.current && !window.confirm("Discard unsaved message changes?"))
       return false;
@@ -125,19 +134,27 @@ function App() {
       setBusy(false);
     }
   }
-  function navigate(next: string) {
-    if (!discard()) return;
+  function showPage(next: string, focusId: string) {
+    nextFocus.current = focusId;
     setPage(next);
     setMenu(false);
     setError("");
     setNotice("");
   }
-  function edit(m: Message) {
+  function navigate(next: string) {
+    if (next === page && !menu) return;
+    if (next !== page && !discard()) return;
+    showPage(next, "page-title");
+  }
+  function openDraft(message: Message | null, leadId: string) {
     if (!discard()) return;
     setEditorEpoch((value) => value + 1);
-    setSelected(m);
-    setDraftLead(m.lead_id);
-    navigate("Review");
+    setSelected(message);
+    setDraftLead(leadId);
+    showPage("Review", "draft-title");
+  }
+  function edit(m: Message) {
+    openDraft(m, m.lead_id);
   }
   const approved = messages.filter((m) => m.approved_revision === m.revision),
     pending = messages.filter((m) => m.approved_revision !== m.revision);
@@ -146,19 +163,31 @@ function App() {
       <a className="skip" href="#main">
         Skip to content
       </a>
-      <aside>
+      <aside
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || !menu) return;
+          setMenu(false);
+          menuButton.current?.focus();
+        }}
+      >
         <div className="brand">
           GTM<span>OS</span>
           <small>WORKSPACE / 001</small>
         </div>
         <button
           className="menu-toggle"
+          ref={menuButton}
           aria-expanded={menu}
+          aria-controls="main-navigation"
           onClick={() => setMenu(!menu)}
         >
           Navigation {menu ? "−" : "+"}
         </button>
-        <nav aria-label="Main navigation" className={menu ? "open" : ""}>
+        <nav
+          id="main-navigation"
+          aria-label="Main navigation"
+          className={menu ? "open" : ""}
+        >
           {["Overview", "Leads", "Review", "Schedule", "Connections"].map(
             (item, i) => (
               <button
@@ -190,7 +219,7 @@ function App() {
           <span>Local demo workspace</span>
           <span className="badge">Local demo owner</span>
         </header>
-        <main id="main">
+        <main id="main" tabIndex={-1}>
           <div className="demo-note">
             LOCAL DEMO · Synthetic workspace identity · User-entered records
             stay in local D1 · No live providers
@@ -198,7 +227,7 @@ function App() {
           <div className="page-heading">
             <div>
               <p className="eyebrow">YOUR OUTREACH, CONSIDERED</p>
-              <h1>
+              <h1 id="page-title" tabIndex={-1}>
                 {page === "Overview"
                   ? "Make the next move."
                   : page === "Review"
@@ -352,11 +381,16 @@ function App() {
                 </>
               )}
               {page === "Leads" && (
-                <div className="two-column">
+                <div className="two-column leads-layout">
                   <section>
                     <div className="section-heading">
                       <h2>Your leads</h2>
-                      <span className="badge">{leads.length} records</span>
+                      <div className="lead-actions">
+                        <span className="badge">{leads.length} records</span>
+                        <button onClick={() => leadName.current?.focus()}>
+                          Add lead
+                        </button>
+                      </div>
                     </div>
                     {leads.length ? (
                       leads.map((l) => (
@@ -370,12 +404,10 @@ function App() {
                             <small>{l.email || l.linkedin}</small>
                             <div>
                               <button
+                                id={`write-message-${l.id}`}
                                 className="text-button"
-                                onClick={() => {
-                                  setSelected(null);
-                                  setDraftLead(l.id);
-                                  navigate("Review");
-                                }}
+                                aria-label={`Write message to ${l.name}`}
+                                onClick={() => openDraft(null, l.id)}
                               >
                                 Write message →
                               </button>
@@ -397,18 +429,30 @@ function App() {
                     <p className="eyebrow">A NEW CONVERSATION</p>
                     <h2>Add a lead</h2>
                     <form
+                      onInput={() => leadEmail.current?.setCustomValidity("")}
                       onSubmit={(e) => {
                         e.preventDefault();
                         const form = e.currentTarget;
                         const d = new FormData(form);
+                        if (
+                          !String(d.get("email") ?? "").trim() &&
+                          !String(d.get("linkedin") ?? "").trim()
+                        ) {
+                          leadEmail.current?.setCustomValidity(
+                            "Enter an email address or a LinkedIn profile URL.",
+                          );
+                          form.reportValidity();
+                          return;
+                        }
                         void run(async () => {
-                          await api(
+                          const saved = await api<Lead>(
                             base + "/leads",
                             "POST",
                             Object.fromEntries(d),
                           );
                           await refresh();
                           form.reset();
+                          nextFocus.current = `write-message-${saved.id}`;
                           setNotice(
                             "Lead saved to local D1. You can now write a message.",
                           );
@@ -417,7 +461,12 @@ function App() {
                     >
                       <label>
                         Name
-                        <input name="name" required maxLength={120} />
+                        <input
+                          ref={leadName}
+                          name="name"
+                          required
+                          maxLength={120}
+                        />
                       </label>
                       <label>
                         Company
@@ -425,17 +474,24 @@ function App() {
                       </label>
                       <label>
                         Email
-                        <input name="email" type="email" maxLength={254} />
+                        <input
+                          ref={leadEmail}
+                          name="email"
+                          type="email"
+                          maxLength={254}
+                          aria-describedby="lead-contact-help"
+                        />
                       </label>
                       <label>
                         LinkedIn profile URL
                         <input
                           name="linkedin"
                           type="url"
+                          aria-describedby="lead-contact-help"
                           placeholder="https://www.linkedin.com/in/…"
                         />
                       </label>
-                      <p className="muted small">
+                      <p id="lead-contact-help" className="muted small">
                         Provide at least one contact method. No enrichment or
                         profile scraping occurs.
                       </p>
@@ -454,35 +510,36 @@ function App() {
                         <h2>Drafts</h2>
                         <button
                           className="text-button"
-                          onClick={() => {
-                            if (!discard()) return;
-                            setEditorEpoch((value) => value + 1);
-                            setSelected(null);
-                            setDraftLead(leads[0]?.id || "");
-                          }}
+                          disabled={!leads.length}
+                          onClick={() => openDraft(null, leads[0].id)}
                         >
-                          New +
+                          New draft
                         </button>
                       </div>
-                      {messages.map((m) => (
-                        <button
-                          key={m.id}
-                          className={
-                            "draft-item " +
-                            (selected?.id === m.id ? "active" : "")
-                          }
-                          onClick={() => edit(m)}
-                        >
-                          <strong>{m.name}</strong>
-                          <span>{m.subject || "LinkedIn message"}</span>
-                          <small>
-                            v{m.revision} ·{" "}
-                            {m.approved_revision === m.revision
-                              ? "Approved · not sent"
-                              : "Needs review"}
-                          </small>
-                        </button>
-                      ))}
+                      <div className="draft-list">
+                        {messages.map((m) => (
+                          <button
+                            key={m.id}
+                            aria-current={
+                              selected?.id === m.id ? "true" : undefined
+                            }
+                            className={
+                              "draft-item " +
+                              (selected?.id === m.id ? "active" : "")
+                            }
+                            onClick={() => edit(m)}
+                          >
+                            <strong>{m.name}</strong>
+                            <span>{m.subject || "LinkedIn message"}</span>
+                            <small>
+                              v{m.revision} ·{" "}
+                              {m.approved_revision === m.revision
+                                ? "Approved · not sent"
+                                : "Needs review"}
+                            </small>
+                          </button>
+                        ))}
+                      </div>
                       {!messages.length && (
                         <p className="muted">Saved drafts will appear here.</p>
                       )}
@@ -518,6 +575,7 @@ function App() {
                             unsaved.current = false;
                             setSelected(saved);
                             setDraftLead(saved.lead_id);
+                            nextFocus.current = "final-review-title";
                             setNotice(
                               "Draft saved. Review the exact saved version below before approving.",
                             );
@@ -535,6 +593,7 @@ function App() {
                               ...selected!,
                               approved_revision: selected!.revision,
                             });
+                            nextFocus.current = "final-review-title";
                             setNotice(
                               "Approved for the non-sending schedule. Nothing has been sent.",
                             );
@@ -712,7 +771,7 @@ function DraftEditor({
   return (
     <section className="editor">
       <div className="section-heading">
-        <h2>
+        <h2 id="draft-title" tabIndex={-1}>
           {message ? "Message revision " + message.revision : "New message"}
         </h2>
         <span className="badge">
@@ -835,7 +894,9 @@ function DraftEditor({
       {message && !dirty && (
         <section className="approval">
           <p className="eyebrow">EXACT SAVED VERSION / {message.revision}</p>
-          <h2>Final review</h2>
+          <h2 id="final-review-title" tabIndex={-1}>
+            Final review
+          </h2>
           <dl>
             <dt>Sender</dt>
             <dd>{message.sender}</dd>
