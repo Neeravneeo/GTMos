@@ -11,6 +11,11 @@ Start workspace-backed work after P1. Pure parser tests and fixtures can start e
 
 **Handoff:** Give Desktop Codex the lead detail, import preview/apply, and research status contracts. Antigravity verifies deduplication, isolation, and unsupported claims stay unknown.
 
+### Lead detail and offer facts
+
+Within an authorized workspace, GET `accounts` lists accounts and GET `leads/{id}` returns the lead with account ID, job title and notes. PATCH that lead with job_title and/or notes. Existing names, companies and contact endpoints retain their original values. Company matching trims whitespace and ignores ASCII case inside the workspace. Contact indexes use trimmed, lowercased email and LinkedIn values. Legacy duplicate contacts keep separate IDs.
+
+GET `offer-facts` returns the latest version or version zero with empty facts. Owners and admins can PUT a full replacement with the observed version. A stale edit returns 409. Optional fields include service_offer, buyer_problem, delivery_scope, portfolio_urls, target_company_criteria, buyer_roles, geographies, exclusions and desired_next_step. Each proof point requires claim, HTTPS source_url and confirmed=true. Every successful update appends a version.
 ### CSV API
 
 POST `/api/workspaces/{workspace}/imports/preview` with `{"csv":"name,company,email\nExample,Agency,example@example.com"}`. Supply 1–100 data rows, up to 16,000 UTF-8 bytes. Headers are case-insensitive and unique. Require name and company and at least one of email and linkedin. Quoted fields, escaped quotes, a UTF-8 BOM and CRLF are accepted. Invalid headers or malformed quoting return 400. The response includes a preview ID and ordered row outcomes (ready, invalid or duplicate). Within-file duplicates match a prior valid row on trimmed, case-insensitive email or LinkedIn URL. Workspace matches use the same fields. Preview does not create leads.

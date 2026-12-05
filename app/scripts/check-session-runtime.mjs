@@ -46,6 +46,14 @@ try {
   await migrate("0002_memberships.sql");
   await migrate("0003_auth_sessions.sql");
   await migrate("0004_workspace_lifecycle.sql");
+  await migrate("0005_lead_imports.sql");
+  await migrate("0006_contact_facts.sql");
+  assert.equal(
+    await db
+      .prepare("SELECT count(*) AS n FROM lead_profiles WHERE lead_id='old'")
+      .first("n"),
+    1,
+  );
   const initiation = await runtime.dispatchFetch(origin + "/api/auth/google", {
     method: "POST",
     headers: { Origin: origin },

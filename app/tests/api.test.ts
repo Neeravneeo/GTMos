@@ -56,6 +56,7 @@ beforeAll(async () => {
     "0003_auth_sessions.sql",
     "0004_workspace_lifecycle.sql",
     "0005_lead_imports.sql",
+    "0006_contact_facts.sql",
   ]) {
     const sql = readFileSync(`migrations/${file}`, "utf8");
     for (const statement of sql.split(
@@ -350,6 +351,46 @@ describe("D1 approval and tenant boundaries", () => {
         .bind("other", "foreign-message")
         .first(),
     ).toMatchObject({ revision: 1, approved_revision: null });
+  });
+  it("links leads to workspace accounts and rejects stale offer edits", async () => {
+    const created = await call(path + "/leads", "POST", {
+      name: "Demo",
+      company: "Test agency",
+      email: "demo-proof@example.com",
+      linkedin: "",
+    });
+    const { id } = (await created.json()) as { id: string };
+    const detail = (await (await call(path + "/leads/" + id)).json()) as {
+      account_id: string;
+    };
+    expect(await (await call(path + "/accounts")).json()).toContainEqual({
+      id: detail.account_id,
+      name: "Test agency",
+    });
+    expect(
+      (await call(path + "/leads/" + id, "PATCH", { notes: "Call next week" }))
+        .status,
+    ).toBe(200);
+    expect(await (await call(path + "/leads/" + id)).json()).toMatchObject({
+      notes: "Call next week",
+    });
+    const payload = {
+      version: 0,
+      facts: {
+        service_offer: "Consulting",
+        target_company_criteria: ["Small agencies"],
+      },
+    };
+    expect((await call(path + "/offer-facts", "PUT", payload)).status).toBe(
+      200,
+    );
+    expect((await call(path + "/offer-facts", "PUT", payload)).status).toBe(
+      409,
+    );
+    expect(await (await call(path + "/offer-facts")).json()).toMatchObject({
+      version: 1,
+      facts: payload.facts,
+    });
   });
   it("reports unavailable providers and has no send route", async () => {
     const connections = (await (
