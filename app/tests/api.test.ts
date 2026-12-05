@@ -494,6 +494,20 @@ describe("Authenticated workspace boundary", () => {
       "created",
       "duplicate",
     ]);
+    const imported = await db
+      .prepare("SELECT id FROM leads WHERE workspace_id=? AND email=?")
+      .bind("workspace-a", "import@example.com")
+      .first<{ id: string }>();
+    expect(imported).toBeTruthy();
+    const detail = await request(
+      "/api/workspaces/workspace-a/leads/" + imported!.id,
+      "alice",
+    );
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({
+      company: "Acme",
+      account_id: expect.any(String),
+    });
     expect(
       (
         await request(path + "/preview", "alice", "POST", {

@@ -70,6 +70,8 @@ try {
   for (const table of [
     "d1_migrations",
     "leads",
+    "accounts",
+    "lead_profiles",
     "messages",
     "message_versions",
     "activity",
