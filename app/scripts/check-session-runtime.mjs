@@ -19,6 +19,8 @@ const runtime = new Miniflare(
       LOCAL_DEMO: "false",
       BETTER_AUTH_SECRET: secret,
       BETTER_AUTH_URL: origin,
+      GOOGLE_CLIENT_ID: "synthetic-client",
+      GOOGLE_CLIENT_SECRET: "synthetic-secret",
     },
   }),
 );
@@ -43,6 +45,18 @@ try {
     .run();
   await migrate("0002_memberships.sql");
   await migrate("0003_auth_sessions.sql");
+  const initiation = await runtime.dispatchFetch(origin + "/api/auth/google", {
+    method: "POST",
+    headers: { Origin: origin },
+  });
+  assert.equal(initiation.status, 200);
+  const authorization = new URL((await initiation.json()).url);
+  assert.equal(authorization.origin, "https://accounts.google.com");
+  assert.equal(
+    authorization.searchParams.get("redirect_uri"),
+    origin + "/api/auth/callback/google",
+  );
+
   assert.equal(
     await db
       .prepare(

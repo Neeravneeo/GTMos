@@ -1,6 +1,6 @@
 import { makeSignature } from "better-auth/crypto";
 import { sessionAuth } from "../worker/session";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { readFileSync } from "node:fs";
 import app, { createApp } from "../worker/index";
@@ -544,4 +544,135 @@ it("checks signed sessions against current D1 expiry, revocation and membership"
     .bind(expired.session.id)
     .run();
   expect((await get(expired.cookie)).status).toBe(401);
+});
+
+it("completes Google authorization and sign-out with a synthetic provider exchange", async () => {
+  const origin = "https://workspace.example";
+  const env = {
+    DB: db,
+    ASSETS: {} as Fetcher,
+    LOCAL_DEMO: "false",
+    BETTER_AUTH_URL: origin,
+    BETTER_AUTH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
+    GOOGLE_CLIENT_ID: "synthetic-client",
+    GOOGLE_CLIENT_SECRET: "synthetic-secret",
+  };
+  const post = (path: string, cookie = "") =>
+    app.fetch(
+      new Request(origin + path, {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          Cookie: cookie,
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+      }),
+      env,
+    );
+  const start = await post("/api/auth/google");
+  expect(start.status).toBe(200);
+  const authorization = new URL(((await start.json()) as { url: string }).url);
+  const callback = origin + "/api/auth/callback/google";
+  expect(authorization.origin).toBe("https://accounts.google.com");
+  expect(authorization.searchParams.get("redirect_uri")).toBe(callback);
+  expect(authorization.searchParams.get("scope")?.split(" ").sort()).toEqual([
+    "email",
+    "openid",
+    "profile",
+  ]);
+  expect(authorization.searchParams.get("code_challenge_method")).toBe("S256");
+  const state = authorization.searchParams.get("state");
+  expect(state).toBeTruthy();
+  const cookies = (response: Response) =>
+    response.headers
+      .getSetCookie()
+      .map((x) => x.split(";")[0])
+      .join("; ");
+  const { generateKeyPairSync, sign } = await import("node:crypto");
+  const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const encode = (x: unknown) =>
+    Buffer.from(JSON.stringify(x)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const payload =
+    encode({ alg: "RS256", kid: "fixture" }) +
+    "." +
+    encode({
+      iss: "https://accounts.google.com",
+      aud: env.GOOGLE_CLIENT_ID,
+      sub: "synthetic-subject",
+      email: "oidc@example.com",
+      email_verified: true,
+      name: "OIDC fixture",
+      iat: now,
+      exp: now + 300,
+    });
+  const jwt =
+    payload +
+    "." +
+    sign("sha256", Buffer.from(payload), keys.privateKey).toString("base64url");
+  const mock = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.href === "https://oauth2.googleapis.com/token")
+        return Response.json({
+          access_token: "fixture",
+          token_type: "Bearer",
+          expires_in: 300,
+          id_token: jwt,
+        });
+      if (url.href === "https://www.googleapis.com/oauth2/v3/certs")
+        return Response.json({
+          keys: [
+            {
+              ...keys.publicKey.export({ format: "jwk" }),
+              kid: "fixture",
+              alg: "RS256",
+            },
+          ],
+        });
+      throw new Error("Unexpected provider host " + url.host);
+    });
+  try {
+    const denied = await app.fetch(
+      new Request(callback + "?code=test&state=unknown", {
+        headers: { Cookie: cookies(start) },
+      }),
+      env,
+    );
+    expect(denied.headers.get("location")).not.toBe(origin + "/");
+    expect(cookies(denied)).not.toContain("session_token=");
+    expect(mock).not.toHaveBeenCalled();
+    const finish = await app.fetch(
+      new Request(callback + "?code=test&state=" + encodeURIComponent(state!), {
+        headers: { Cookie: cookies(start) },
+      }),
+      env,
+    );
+    expect(finish.headers.get("location")).toBe(origin + "/");
+    const cookie = cookies(finish);
+    const session = () =>
+      app.fetch(
+        new Request(origin + "/api/session", { headers: { Cookie: cookie } }),
+        env,
+      );
+    expect(await (await session()).json()).toMatchObject({
+      mode: "authenticated",
+      user: { name: "OIDC fixture" },
+      workspaces: [],
+    });
+    expect(
+      await db
+        .prepare(
+          "SELECT access_token,refresh_token,id_token FROM auth_accounts WHERE account_id=?",
+        )
+        .bind("synthetic-subject")
+        .first(),
+    ).toEqual({ access_token: null, refresh_token: null, id_token: null });
+    expect((await post("/api/auth/sign-out", cookie)).status).toBe(200);
+    expect((await session()).status).toBe(401);
+  } finally {
+    mock.mockRestore();
+  }
 });

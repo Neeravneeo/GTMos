@@ -61,13 +61,48 @@ export type SessionBindings = {
   DB: D1Database;
   BETTER_AUTH_URL?: string;
   BETTER_AUTH_SECRET?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
 };
 
-export function sessionAuth(db: D1Database, baseURL: string, secret: string) {
+export function sessionAuth(
+  db: D1Database,
+  baseURL: string,
+  secret: string,
+  google?: { clientId: string; clientSecret: string },
+) {
   const schema = { user, session, account, verification };
   return betterAuth({
     baseURL,
     secret,
+    socialProviders: google
+      ? {
+          google: {
+            ...google,
+            accessType: "online",
+            includeGrantedScopes: false,
+          },
+        }
+      : {},
+    account: {
+      updateAccountOnSignIn: false,
+      accountLinking: { enabled: false },
+      encryptOAuthTokens: true,
+    },
+    databaseHooks: {
+      account: {
+        create: {
+          before: async (data) => ({
+            data: {
+              ...data,
+              accessToken: null,
+              refreshToken: null,
+              idToken: null,
+            },
+          }),
+        },
+      },
+    },
     database: drizzleAdapter(drizzle(db, { schema }), {
       provider: "sqlite",
       schema,

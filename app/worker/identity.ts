@@ -1,4 +1,4 @@
-import type { SessionBindings } from "./session";
+import { sessionAuth, type SessionBindings } from "./session";
 import { Hono } from "hono";
 import { demoAllowed } from "./validation";
 
@@ -23,6 +23,58 @@ export function withIdentity(
   resolveIdentity?: ResolveIdentity,
 ) {
   const app = new Hono<AppEnv>();
+  app.on(
+    ["POST", "GET"],
+    ["/api/auth/google", "/api/auth/callback/google", "/api/auth/sign-out"],
+    async (c) => {
+      const callback = c.req.path === "/api/auth/callback/google";
+      if (c.req.method !== (callback ? "GET" : "POST"))
+        return c.body(null, 405);
+      const {
+        DB,
+        BETTER_AUTH_URL,
+        BETTER_AUTH_SECRET,
+        GOOGLE_CLIENT_ID,
+        GOOGLE_CLIENT_SECRET,
+      } = c.env;
+      const origin = new URL(c.req.url).origin;
+      if (
+        !origin.startsWith("https://") ||
+        origin !== BETTER_AUTH_URL ||
+        !BETTER_AUTH_SECRET ||
+        !GOOGLE_CLIENT_ID ||
+        !GOOGLE_CLIENT_SECRET
+      )
+        return c.json(
+          {
+            code: "AUTH_UNAVAILABLE",
+            message: "Google sign-in is unavailable.",
+          },
+          503,
+        );
+      if (!callback && c.req.header("Origin") !== origin)
+        return c.json(
+          { code: "FORBIDDEN", message: "A same-origin request is required." },
+          403,
+        );
+      const auth = sessionAuth(DB, origin, BETTER_AUTH_SECRET, {
+        clientId: GOOGLE_CLIENT_ID,
+        clientSecret: GOOGLE_CLIENT_SECRET,
+      });
+      if (c.req.path === "/api/auth/google") {
+        return auth.api.signInSocial({
+          headers: c.req.raw.headers,
+          body: {
+            provider: "google",
+            callbackURL: origin + "/",
+            disableRedirect: true,
+          },
+          asResponse: true,
+        });
+      }
+      return auth.handler(c.req.raw);
+    },
+  );
   app.use("/api/*", async (c, next) => {
     c.header("Cache-Control", "no-store");
     const demo = demoAllowed(c.req.raw, c.env.LOCAL_DEMO);

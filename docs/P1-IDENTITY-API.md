@@ -36,4 +36,10 @@ An expired or revoked session returns 401. Clear the displayed workspace data an
 
 From `app/`, run `npm test` for adapter and API checks. Run `npm run build` followed by `node scripts/check-session-runtime.mjs` to exercise the bundled Worker in workerd and rehearse upgrading populated local D1. The rehearsal checks a retained lead, foreign keys, the membership query plan, and session expiry.
 
-Google OIDC initiation, callback, and live consent remain open. Live verification requires a Google OAuth web client, an exact registered callback, and an authorized test account. Worker CPU measurements, workspace management, and invitations remain open.
+## Google sign-in and sign-out
+
+From the configured HTTPS app origin, POST to `/api/auth/google` and navigate the browser to the JSON response's `url`. The Worker fixes the provider, identity scopes, PKCE flow, and return URL. Register `{BETTER_AUTH_URL}/api/auth/callback/google` as the exact Google OAuth web client redirect URI. The callback returns the browser to the app root. Read `GET /api/session` there. A same-origin POST to `/api/auth/sign-out` revokes the session.
+
+Configure `BETTER_AUTH_URL` as the exact HTTPS origin and bind `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_ID`, and `GOOGLE_CLIENT_SECRET` server-side. Incomplete provider configuration returns 503. Sign-in requests email, profile, and openid. The adapter omits Google tokens from stored accounts. Gmail consent is a separate pilot flow.
+
+The local integration test exercises initiation, callback state, a synthetic Google token exchange, session creation, and sign-out against local D1. Live consent still requires the registered OAuth client, approved HTTPS test environment, and an authorized test user. Worker CPU measurements remain open.
