@@ -1,3 +1,4 @@
+import type { SessionBindings } from "./session";
 import { Hono } from "hono";
 import { demoAllowed } from "./validation";
 
@@ -5,7 +6,7 @@ type Identity = { id: string; name: string };
 type Role = "owner" | "admin" | "manager" | "member" | "viewer";
 type Workspace = { id: string; name: string; role: Role };
 export type AppEnv = {
-  Bindings: { DB: D1Database; LOCAL_DEMO: string; ASSETS: Fetcher };
+  Bindings: SessionBindings & { LOCAL_DEMO: string; ASSETS: Fetcher };
   Variables: { workspaceId: string; identity: Identity | null };
 };
 

@@ -30,6 +30,10 @@ Every workspace route checks active D1 membership for the authenticated user and
 
 ## Verification and open gates
 
-The Worker accepts a server-side identity resolver. Synthetic tests supply a resolver explicitly and use real local D1 bindings to verify the session contract, role checks, and isolation across two workspace IDs. The default Worker has no configured resolver and returns 401 outside the loopback demo. Fixture headers have no effect in that entry point.
+The Worker reads a signed Better Auth cookie at the exact HTTPS origin configured in `BETTER_AUTH_URL`. The server requires `BETTER_AUTH_SECRET` and a verified user in D1. Migration 0003 adds the adapter tables. Better Auth 1.7.29 and Drizzle ORM 0.45.4 are pinned. Each request checks D1 session state with cookie caching disabled. Synthetic tests create sessions via the adapter. The local demo requires neither binding.
 
-P0 still needs the pinned Better Auth and Drizzle D1 adapter schema, session-cookie lifecycle tests in Workers, and CPU measurements. End-to-end Google identity verification needs a Google OAuth web client with the exact test callback URL registered, a secure Better Auth secret configured in the test environment, and an authorized synthetic test account. A Google API service credential does not provide that browser OAuth flow. Once the adapter schema is pinned, link membership user IDs to the verified provider-backed user table and add invitation and membership management. Gmail, Workers AI, and deployment remain separate pilot gates.
+An expired or revoked session returns 401. Clear the displayed workspace data and show sign-in. If the session remains valid but the selected membership has been revoked, workspace reads return 403. Refresh `GET /api/session` to obtain the current choices. A signed-in user with no active memberships receives an empty list.
+
+From `app/`, run `npm test` for adapter and API checks. Run `npm run build` followed by `node scripts/check-session-runtime.mjs` to exercise the bundled Worker in workerd and rehearse upgrading populated local D1. The rehearsal checks a retained lead, foreign keys, the membership query plan, and session expiry.
+
+Google OIDC initiation, callback, and live consent remain open. Live verification requires a Google OAuth web client, an exact registered callback, and an authorized test account. Worker CPU measurements, workspace management, and invitations remain open.

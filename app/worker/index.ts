@@ -1,3 +1,4 @@
+import { resolveSession } from "./session";
 import { Hono } from "hono";
 import { z } from "zod";
 import { draftSchema, leadSchema } from "./validation";
@@ -301,4 +302,4 @@ export function createApp(
 ) {
   return withIdentity(app, resolveIdentity).onError(handleError);
 }
-export default createApp();
+export default createApp(resolveSession);

@@ -1,3 +1,5 @@
+import { makeSignature } from "better-auth/crypto";
+import { sessionAuth } from "../worker/session";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { readFileSync } from "node:fs";
@@ -48,7 +50,11 @@ beforeAll(async () => {
     }),
   );
   db = (await mf.getD1Database("DB")) as unknown as D1Database;
-  for (const file of ["0001_initial.sql", "0002_memberships.sql"]) {
+  for (const file of [
+    "0001_initial.sql",
+    "0002_memberships.sql",
+    "0003_auth_sessions.sql",
+  ]) {
     const sql = readFileSync(`migrations/${file}`, "utf8");
     for (const statement of sql.split(
       /(?<=;)\r?\n(?=(?:CREATE|INSERT|PRAGMA))/,
@@ -473,4 +479,69 @@ describe("Authenticated workspace boundary", () => {
       ).status,
     ).toBe(403);
   });
+});
+
+it("checks signed sessions against current D1 expiry, revocation and membership", async () => {
+  const baseURL = "https://workspace.example";
+  const secret = crypto.randomUUID() + crypto.randomUUID();
+  const ctx = await sessionAuth(db, baseURL, secret).$context;
+  const user = await ctx.internalAdapter.createUser(
+    {
+      name: "Session fixture",
+      email: "fixture@example.com",
+      emailVerified: true,
+    },
+    { method: "oauth" },
+  );
+  const env = {
+    DB: db,
+    ASSETS: {} as Fetcher,
+    LOCAL_DEMO: "false",
+    BETTER_AUTH_URL: baseURL,
+    BETTER_AUTH_SECRET: secret,
+  };
+  const signIn = async () => {
+    const session = await ctx.internalAdapter.createSession(user.id);
+    const signature = await makeSignature(session.token, secret);
+    return {
+      session,
+      cookie:
+        ctx.authCookies.sessionToken.name +
+        "=" +
+        session.token +
+        "." +
+        signature,
+    };
+  };
+  const get = (cookie: string, path = "/api/session") =>
+    app.fetch(new Request(baseURL + path, { headers: { cookie } }), env);
+  const active = await signIn();
+  await db
+    .prepare("INSERT INTO memberships VALUES (?, ?, 'viewer', 'active')")
+    .bind("workspace-a", user.id)
+    .run();
+  expect(await (await get(active.cookie)).json()).toMatchObject({
+    mode: "authenticated",
+    user: { id: user.id },
+    workspaces: [{ id: "workspace-a", role: "viewer" }],
+  });
+  expect(
+    (await get(active.cookie, "/api/workspaces/workspace-a/leads")).status,
+  ).toBe(200);
+  await db
+    .prepare("UPDATE memberships SET status='revoked' WHERE user_id=?")
+    .bind(user.id)
+    .run();
+  expect(
+    (await get(active.cookie, "/api/workspaces/workspace-a/leads")).status,
+  ).toBe(403);
+  expect((await get(active.cookie + "x")).status).toBe(401);
+  await ctx.internalAdapter.deleteSession(active.session.token);
+  expect((await get(active.cookie)).status).toBe(401);
+  const expired = await signIn();
+  await db
+    .prepare("UPDATE auth_sessions SET expires_at=0 WHERE id=?")
+    .bind(expired.session.id)
+    .run();
+  expect((await get(expired.cookie)).status).toBe(401);
 });
