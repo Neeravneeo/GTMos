@@ -43,3 +43,14 @@ From the configured HTTPS app origin, POST to `/api/auth/google` and navigate th
 Configure `BETTER_AUTH_URL` as the exact HTTPS origin and bind `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_ID`, and `GOOGLE_CLIENT_SECRET` server-side. Incomplete provider configuration returns 503. Sign-in requests email, profile, and openid. The adapter omits Google tokens from stored accounts. Gmail consent is a separate pilot flow.
 
 The local integration test exercises initiation, callback state, a synthetic Google token exchange, session creation, and sign-out against local D1. Live consent still requires the registered OAuth client, approved HTTPS test environment, and an authorized test user. Worker CPU measurements remain open.
+
+## Workspace lifecycle
+
+List active memberships through `GET /api/session`. Select a workspace by using its ID in the URL. `GET /api/workspaces/{id}` returns its name, mode and timezone after checking access.
+
+- `POST /api/workspaces` accepts `{"name":"Example","mode":"company","timezone":"Asia/Kolkata"}`. Mode also accepts `individual`. The authenticated creator becomes owner in the same D1 transaction.
+- `POST /api/workspaces/{id}/invitations` accepts an email and role. Company owners can invite admins, managers, members and viewers. Admins can invite managers, members and viewers. The response contains the one-time token and expiry (Unix milliseconds); deliver it privately. This endpoint does not send mail.
+- `POST /api/invitations/accept` accepts the token. Acceptance requires a matching verified account email, an unused token younger than seven days and a current authorized inviter. An invalid, expired or previously consumed invitation returns 403.
+- `PATCH /api/workspaces/{id}/members/{userId}` accepts a role and status (`active` or `revoked`). Owners can manage all roles. Admins can manage lower roles. Every update protects the last active owner. Other roles have no membership-management privileges.
+
+Authenticated mutations require the app origin and JSON. Existing workspaces receive company mode and UTC through migration 0004.

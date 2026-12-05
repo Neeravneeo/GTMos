@@ -88,6 +88,7 @@ Use an agency or service provider's own business-development campaign as the acc
 Suggested recruitment approach: begin with one accessible service subsegment, then repeat with a second before broadening. The number of customers, their identities, deadlines, and geographic targets are not assumed. No outreach or recruitment message is sent as part of document planning.
 
 ## Phase 1 — Isolated workspace with a usable shell
+P1.3 implements create, list and select, invitation acceptance, role changes and last-owner protection. See the [workspace lifecycle API](P1-IDENTITY-API.md#workspace-lifecycle). Local D1 integration tests exercised all five roles and the populated prototype migration.
 
 **Build:** Initialize TypeScript/React/Vite frontend and Hono API, lock dependencies, configure one Cloudflare deployment tool, create separate local/test resources, and define environment secrets. Add auth migrations, company/individual workspaces, membership, timezone, invitations, and role enforcement. Implement ORYZO tokens and shared form/table/dialog components.
 

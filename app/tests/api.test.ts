@@ -54,10 +54,11 @@ beforeAll(async () => {
     "0001_initial.sql",
     "0002_memberships.sql",
     "0003_auth_sessions.sql",
+    "0004_workspace_lifecycle.sql",
   ]) {
     const sql = readFileSync(`migrations/${file}`, "utf8");
     for (const statement of sql.split(
-      /(?<=;)\r?\n(?=(?:CREATE|INSERT|PRAGMA))/,
+      /(?<=;)\r?\n(?=(?:ALTER|CREATE|INSERT|PRAGMA))/,
     ))
       if (statement.trim()) await db.prepare(statement).run();
   }
@@ -281,7 +282,9 @@ describe("D1 approval and tenant boundaries", () => {
   });
   it("does not disclose or mutate another workspace records", async () => {
     await db
-      .prepare("INSERT INTO workspaces VALUES('other','Other workspace')")
+      .prepare(
+        "INSERT INTO workspaces(id,name) VALUES('other','Other workspace')",
+      )
       .run();
     await db
       .prepare(
@@ -391,7 +394,7 @@ describe("Authenticated workspace boundary", () => {
       ["workspace-b", "Workspace B"],
     ])
       await db
-        .prepare("INSERT INTO workspaces VALUES (?, ?)")
+        .prepare("INSERT INTO workspaces(id,name) VALUES (?, ?)")
         .bind(id, name)
         .run();
     for (const record of [
@@ -404,6 +407,113 @@ describe("Authenticated workspace boundary", () => {
         .prepare("INSERT INTO memberships VALUES (?, ?, ?, ?)")
         .bind(...record)
         .run();
+  });
+
+  it("creates and selects workspaces, enforces invitation permissions and preserves the last owner", async () => {
+    const input = { name: "Agency", mode: "company", timezone: "Asia/Kolkata" };
+    const created = await request("/api/workspaces", "creator", "POST", input);
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    const path = "/api/workspaces/" + id;
+    expect(await (await request(path, "creator")).json()).toMatchObject(input);
+    expect(
+      (
+        await request(path + "/members/creator", "creator", "PATCH", {
+          role: "viewer",
+          status: "active",
+        })
+      ).status,
+    ).toBe(403);
+    for (const [i, role] of [
+      "admin",
+      "manager",
+      "member",
+      "viewer",
+    ].entries()) {
+      const user = "invitee-" + i,
+        email = user + "@example.com";
+      await db
+        .prepare(
+          "INSERT INTO auth_users(id,name,email,email_verified,created_at,updated_at) VALUES(?,?,?,1,0,0)",
+        )
+        .bind(user, user, email)
+        .run();
+      const invite = await request(path + "/invitations", "creator", "POST", {
+        email,
+        role,
+      });
+      expect(invite.status).toBe(201);
+      const { token } = (await invite.json()) as { token: string };
+      expect(
+        (await request("/api/invitations/accept", "creator", "POST", { token }))
+          .status,
+      ).toBe(403);
+      expect(
+        (await request("/api/invitations/accept", user, "POST", { token }))
+          .status,
+      ).toBe(200);
+      expect(
+        (await request("/api/invitations/accept", user, "POST", { token }))
+          .status,
+      ).toBe(403);
+      expect((await request(path, user)).status).toBe(200);
+      expect(
+        (
+          await request(path + "/invitations", user, "POST", {
+            email,
+            role: "member",
+          })
+        ).status,
+      ).toBe(role === "admin" ? 201 : 403);
+      expect(
+        (
+          await request(path + "/members/creator", user, "PATCH", {
+            role: "member",
+            status: "active",
+          })
+        ).status,
+      ).toBe(403);
+    }
+    const invitation = await request(path + "/invitations", "creator", "POST", {
+      email: "invitee-1@example.com",
+      role: "admin",
+    });
+    const expired = (await invitation.json()) as { token: string };
+    await db
+      .prepare("UPDATE invitations SET expires_at=0 WHERE workspace_id=?")
+      .bind(id)
+      .run();
+    expect(
+      (
+        await request("/api/invitations/accept", "invitee-1", "POST", {
+          token: expired.token,
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await request(path + "/members/invitee-1", "invitee-0", "PATCH", {
+          role: "member",
+          status: "revoked",
+        })
+      ).status,
+    ).toBe(200);
+    expect((await request(path, "invitee-1")).status).toBe(403);
+    const personal = await request("/api/workspaces", "creator", "POST", {
+      ...input,
+      mode: "individual",
+    });
+    const solo = (await personal.json()) as { id: string };
+    expect(
+      (
+        await request(
+          "/api/workspaces/" + solo.id + "/invitations",
+          "creator",
+          "POST",
+          { email: "test@example.com", role: "member" },
+        )
+      ).status,
+    ).toBe(403);
   });
 
   it("lists active memberships and distinguishes missing identity from forbidden access", async () => {
