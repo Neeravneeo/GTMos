@@ -58,6 +58,7 @@ beforeAll(async () => {
     "0005_lead_imports.sql",
     "0006_contact_facts.sql",
     "0008_campaigns.sql",
+    "0009_review_policy.sql",
   ]) {
     const sql = readFileSync(`migrations/${file}`, "utf8");
     for (const statement of sql.split(
@@ -659,7 +660,7 @@ describe("Authenticated workspace boundary", () => {
     ).toBe(401);
   });
 
-  it("scopes reads and writes, denies cross-origin mutations and blocks connected approvals", async () => {
+  it("scopes reads and writes, denies cross-origin mutations and rejects authenticated approvals missing a hash", async () => {
     const a = "/api/workspaces/workspace-a";
     const b = "/api/workspaces/workspace-b";
     const lead = {
@@ -702,7 +703,33 @@ describe("Authenticated workspace boundary", () => {
           revision: 1,
         })
       ).status,
-    ).toBe(403);
+    ).toBe(400);
+  });
+
+  it("enforces exact review, independent company approval, personal approval and revocation", async () => {
+    for (const mode of ["company","individual"]) {
+      const w = "review-" + mode;
+      await db.prepare("INSERT INTO workspaces(id,name,mode) VALUES(?,?,?)").bind(w,w,mode).run();
+      for(const [user,role] of [["author",mode==="individual"?"owner":"member"],["reviewer","admin"]])
+        await db.prepare("INSERT INTO memberships VALUES(?,?,?,'active')").bind(w,user,role).run();
+      const root="/api/workspaces/"+w;
+      const lead=await (await request(root+"/leads","author","POST",{name:"Demo",company:"Demo",email:"lead@example.com",linkedin:""})).json() as {id:string};
+      const msg=await (await request(root+"/messages","author","POST",draft(lead.id))).json() as {id:string};
+      const route=root+"/messages/"+msg.id;
+      const review=await (await request(route+"/review","author")).json() as {hash:string,revision:number};
+      const decision={revision:review.revision,hash:review.hash};
+      expect(decision.hash).toMatch(/^[0-9a-f]{64}$/);
+      const actor=mode==="individual"?"author":"reviewer";
+      if(mode==="company")expect((await request(route+"/approve","author","POST",decision)).status).toBe(403);
+      const results=await (await request(root+"/reviews/bulk",actor,"POST",{items:[
+        {id:msg.id,...decision,hash:"0".repeat(64)},{id:msg.id,...decision}
+      ]})).json();
+      expect(results).toMatchObject({items:[{status:409},{status:200}]});
+      if(mode==="company")await db.prepare("UPDATE memberships SET status='revoked' WHERE workspace_id=? AND user_id=?").bind(w,actor).run();
+      else expect((await request(route,"author","PUT",{...draft(lead.id),revision:1,body:"Changed"})).status).toBe(200);
+      expect(await db.prepare("SELECT approved_revision FROM messages WHERE workspace_id=? AND id=?").bind(w,msg.id).first()).toEqual({approved_revision:null});
+      expect(await db.prepare("SELECT revoked_at FROM approvals WHERE workspace_id=? AND message_id=?").bind(w,msg.id).first("revoked_at")).toBeTruthy();
+    }
   });
 });
 

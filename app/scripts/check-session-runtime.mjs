@@ -49,6 +49,7 @@ try {
   await migrate("0005_lead_imports.sql");
   await migrate("0006_contact_facts.sql");
   await migrate("0008_campaigns.sql");
+  await migrate("0009_review_policy.sql");
   assert.equal(
     await db
       .prepare("SELECT count(*) AS n FROM lead_profiles WHERE lead_id='old'")

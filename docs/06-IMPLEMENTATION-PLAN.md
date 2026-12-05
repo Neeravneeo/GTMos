@@ -222,3 +222,5 @@ After pilot evidence: Outlook, Slack and Teams with separate internal/external c
 Gmail and all three pilot outcomes are confirmed. Before pilot grading, establish baseline values and numerical targets. Before scheduling delivery, resolve staff, cohort size, and date. Before public launch, resolve verification expenses and outreach markets. These open questions do not prevent reviewing the six drafts now.
 
 P3.1 adds campaign snapshots, enrollments, step numbers, and draft audit events in migration 0008. See the campaign API in the P3 task file. Local verification covers duplicate enrollment and step handling, missing enrollment rejection, immutable message history, and revision audit entries. Review policy and connected dispatch remain downstream gates.
+
+P3.2 binds authenticated review to the saved draft and timing hash and records the approver and policy version. Local API coverage exercises individual and company rules, mixed bulk decisions, edits and membership revocation. See the P3 task document for the review response and request contract.
