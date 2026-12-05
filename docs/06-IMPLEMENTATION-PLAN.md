@@ -145,6 +145,7 @@ Implement all three confirmed outcome measures: baseline samples and active task
 **Acceptance tests:** Workspace filters apply to analytics and exports; stage changes are audited; no invented open/reply/delivery data; all empty/loading/error states are usable; contrast, keyboard, zoom, and mobile checks pass on overview, lead detail, review, and schedule.
 
 ## Phase 7 — Pilot release and recovery proof
+The [local D1 restore rehearsal](browser-codex-tasks/P7-PILOT-RELEASE.md#local-d1-restore-rehearsal) passed for migration history, an approved revision, audit records, foreign keys and post-restore writes. Staging recovery remains open.
 
 **Build:** Separate production bindings, secrets, redirect URLs, resource caps, operational logs, error alerts, migration rehearsal, backup/export, restore procedure, and kill switch. Provision no billable resource without an explicit cost decision. Default all real sending off until the pilot checklist passes.
 
