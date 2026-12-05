@@ -220,3 +220,5 @@ Product inference: GTM OS should provide reusable, inspectable revenue workflows
 After pilot evidence: Outlook, Slack and Teams with separate internal/external contexts, richer discovery sources, agency supervision, calendar integration, CRM sync, and advanced analytics. Each addition needs its own provider-access and cost decision. Call coaching, vector memory, and marketplace remain separate future capabilities.
 
 Gmail and all three pilot outcomes are confirmed. Before pilot grading, establish baseline values and numerical targets. Before scheduling delivery, resolve staff, cohort size, and date. Before public launch, resolve verification expenses and outreach markets. These open questions do not prevent reviewing the six drafts now.
+
+P3.1 adds campaign snapshots, enrollments, step numbers, and draft audit events in migration 0008. See the campaign API in the P3 task file. Local verification covers duplicate enrollment and step handling, missing enrollment rejection, immutable message history, and revision audit entries. Review policy and connected dispatch remain downstream gates.

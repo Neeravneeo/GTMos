@@ -57,6 +57,7 @@ beforeAll(async () => {
     "0004_workspace_lifecycle.sql",
     "0005_lead_imports.sql",
     "0006_contact_facts.sql",
+    "0008_campaigns.sql",
   ]) {
     const sql = readFileSync(`migrations/${file}`, "utf8");
     for (const statement of sql.split(
@@ -899,4 +900,24 @@ it("completes Google authorization and sign-out with a synthetic provider exchan
   } finally {
     mock.mockRestore();
   }
+});
+
+it("snapshots campaigns and audits immutable per-lead step revisions", async () => {
+  const lead = await (await call(path + "/leads", "POST", {
+    name:"Campaign lead", company:"Example", email:"campaign@example.com", linkedin:""
+  })).json() as {id:string};
+  const campaign = await (await call(path + "/campaigns","POST",{name:"Pilot",goal:"Meet buyers"})).json() as {id:string, strategy_json:string};
+  expect(JSON.parse(campaign.strategy_json)).toBeTypeOf("object");
+  const enrollmentPath = path + "/campaigns/" + campaign.id + "/enrollments";
+  const enrollment = await (await call(enrollmentPath,"POST",{lead_id:lead.id})).json() as {id:string};
+  expect(await (await call(enrollmentPath,"POST",{lead_id:lead.id})).json()).toMatchObject({id:enrollment.id});
+  const step = {...draft(lead.id),enrollment_id:enrollment.id,step_no:1};
+  expect((await call(path+"/messages","POST",{...step,enrollment_id:"missing"})).status).toBe(409);
+  const initial=await call(path+"/messages","POST",step);
+  expect(initial.status).toBe(201);
+  const message=await initial.json() as {id:string};
+  expect((await call(path+"/messages","POST",step)).status).toBe(409);
+  expect((await call(path+"/messages/"+message.id,"PUT",{...draft(lead.id),revision:1,subject:"Revised"})).status).toBe(200);
+  expect((await db.prepare("SELECT event FROM audit_events WHERE entity_id=? ORDER BY id").bind(message.id).all()).results).toEqual([{event:"draft_created"},{event:"draft_revised"}]);
+  await expect(db.prepare("UPDATE message_versions SET snapshot='{}' WHERE message_id=?").bind(message.id).run()).rejects.toThrow();
 });
