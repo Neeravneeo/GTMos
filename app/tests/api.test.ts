@@ -55,6 +55,8 @@ beforeAll(async () => {
     "0002_memberships.sql",
     "0003_auth_sessions.sql",
     "0004_workspace_lifecycle.sql",
+    "0005_lead_imports.sql",
+    "0006_contact_facts.sql",
   ]) {
     const sql = readFileSync(`migrations/${file}`, "utf8");
     for (const statement of sql.split(
@@ -350,6 +352,46 @@ describe("D1 approval and tenant boundaries", () => {
         .first(),
     ).toMatchObject({ revision: 1, approved_revision: null });
   });
+  it("links leads to workspace accounts and rejects stale offer edits", async () => {
+    const created = await call(path + "/leads", "POST", {
+      name: "Demo",
+      company: "Test agency",
+      email: "demo-proof@example.com",
+      linkedin: "",
+    });
+    const { id } = (await created.json()) as { id: string };
+    const detail = (await (await call(path + "/leads/" + id)).json()) as {
+      account_id: string;
+    };
+    expect(await (await call(path + "/accounts")).json()).toContainEqual({
+      id: detail.account_id,
+      name: "Test agency",
+    });
+    expect(
+      (await call(path + "/leads/" + id, "PATCH", { notes: "Call next week" }))
+        .status,
+    ).toBe(200);
+    expect(await (await call(path + "/leads/" + id)).json()).toMatchObject({
+      notes: "Call next week",
+    });
+    const payload = {
+      version: 0,
+      facts: {
+        service_offer: "Consulting",
+        target_company_criteria: ["Small agencies"],
+      },
+    };
+    expect((await call(path + "/offer-facts", "PUT", payload)).status).toBe(
+      200,
+    );
+    expect((await call(path + "/offer-facts", "PUT", payload)).status).toBe(
+      409,
+    );
+    expect(await (await call(path + "/offer-facts")).json()).toMatchObject({
+      version: 1,
+      facts: payload.facts,
+    });
+  });
   it("reports unavailable providers and has no send route", async () => {
     const connections = (await (
       await call(path + "/connections")
@@ -409,6 +451,64 @@ describe("Authenticated workspace boundary", () => {
         .run();
   });
 
+  it("previews mixed CSV rows and applies confirmed rows once under concurrency", async () => {
+    const path = "/api/workspaces/workspace-a/imports";
+    const csv =
+      'name,company,email\r\n"Example, Person",Acme,import@example.com\r\nDuplicate,Acme,IMPORT@example.com\r\nInvalid,Acme,bad';
+    const preview = await request(path + "/preview", "alice", "POST", { csv });
+    expect(preview.status).toBe(201);
+    const { id, rows } = (await preview.json()) as {
+      id: string;
+      rows: { status: string }[];
+    };
+    expect(rows.map((r) => r.status)).toEqual([
+      "ready",
+      "duplicate",
+      "invalid",
+    ]);
+    const second = (await (
+      await request(path + "/preview", "alice", "POST", { csv })
+    ).json()) as { id: string };
+    // Use a separate workspace for the foreign request.
+    expect(
+      (
+        await request(
+          "/api/workspaces/workspace-b/imports/" + id + "/apply",
+          "bob",
+          "POST",
+          {},
+        )
+      ).status,
+    ).toBe(404);
+    const apply = async (id: string) =>
+      (await (
+        await request(path + "/" + id + "/apply", "alice", "POST", {})
+      ).json()) as { rows: { status: string }[] };
+    const [first, retry, competing] = await Promise.all([
+      apply(id),
+      apply(id),
+      apply(second.id),
+    ]);
+    expect(first).toEqual(retry);
+    expect([first.rows[0].status, competing.rows[0].status].sort()).toEqual([
+      "created",
+      "duplicate",
+    ]);
+    expect(
+      (
+        await request(path + "/preview", "alice", "POST", {
+          csv: 'name,company,email\n"unfinished',
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await request(path + "/preview", "viewer", "POST", { csv })).status,
+    ).toBe(403);
+    await db
+      .prepare("DELETE FROM leads WHERE workspace_id=? AND email=?")
+      .bind("workspace-a", "import@example.com")
+      .run();
+  });
   it("creates and selects workspaces, enforces invitation permissions and preserves the last owner", async () => {
     const input = { name: "Agency", mode: "company", timezone: "Asia/Kolkata" };
     const created = await request("/api/workspaces", "creator", "POST", input);
