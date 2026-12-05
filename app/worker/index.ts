@@ -1,3 +1,4 @@
+import researchRoutes from "./research";
 import contactRoutes from "./contact-facts";
 import importRoutes from "./imports";
 import workspaceRoutes from "./workspaces";
@@ -33,6 +34,7 @@ const handleError: import("hono").ErrorHandler<AppEnv> = (e, c) =>
     e instanceof SyntaxError ? 400 : 500,
   );
 app.onError(handleError);
+app.route("/",researchRoutes);
 app.route("/",contactRoutes);
 app.route("/", importRoutes);
 app.route("/", workspaceRoutes);

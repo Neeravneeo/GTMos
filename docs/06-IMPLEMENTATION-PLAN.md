@@ -220,3 +220,5 @@ Product inference: GTM OS should provide reusable, inspectable revenue workflows
 After pilot evidence: Outlook, Slack and Teams with separate internal/external contexts, richer discovery sources, agency supervision, calendar integration, CRM sync, and advanced analytics. Each addition needs its own provider-access and cost decision. Call coaching, vector memory, and marketplace remain separate future capabilities.
 
 Gmail and all three pilot outcomes are confirmed. Before pilot grading, establish baseline values and numerical targets. Before scheduling delivery, resolve staff, cohort size, and date. Before public launch, resolve verification expenses and outreach markets. These open questions do not prevent reviewing the six drafts now.
+
+P2.3 review evidence is in the research intake API contract and the research and API tests under app/tests. The tests exercise synthetic public destinations, redirect filtering, partial results, and workspace isolation. Deployed outbound TLS remains a staging check.
