@@ -56,6 +56,8 @@ User-confirmed requirements outrank proposals. A coding agent must raise materia
 
 ## Phase 0 — Resolve feasibility before promising automation
 
+The [P0.3 feasibility record](browser-codex-tasks/P0-FEASIBILITY.md#p03-evidence-and-pilot-gates) confirms method-level Gmail scope support and records the outstanding test-mailbox consent, revocation, and cohort checks.
+
 **Deliverables:** Use Gmail and the confirmed agency/services pilot audience. Create a minimal Workers/D1/auth prototype with synthetic data. Measure actual CPU cost of login/session checks, token encryption, one indexed query, and one small scheduled job. Confirm available Workers AI models and structured-output quality. Determine Gmail OAuth verification and assessment requirements for the intended deployment.
 
 **Acceptance:** A working test login, database round trip, budget-limited AI response, and provider feasibility record. Document what works for test users versus public customers. Verify that free-plan CPU and quota limits fit the pilot; if they do not, reduce bounded work or return a cost decision to the founder. Do not silently upgrade.
