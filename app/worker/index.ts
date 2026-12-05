@@ -1,3 +1,4 @@
+import review from "./review";
 import campaigns from "./campaigns";
 import contactRoutes from "./contact-facts";
 import importRoutes from "./imports";
@@ -34,6 +35,7 @@ const handleError: import("hono").ErrorHandler<AppEnv> = (e, c) =>
     e instanceof SyntaxError ? 400 : 500,
   );
 app.onError(handleError);
+app.route("/", review);
 app.route("/", campaigns);
 app.route("/", contactRoutes);
 app.route("/", importRoutes);
