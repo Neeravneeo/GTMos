@@ -1,3 +1,4 @@
+import * as research from "../worker/research-fetch";
 import { makeSignature } from "better-auth/crypto";
 import { sessionAuth } from "../worker/session";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -57,6 +58,7 @@ beforeAll(async () => {
     "0004_workspace_lifecycle.sql",
     "0005_lead_imports.sql",
     "0006_contact_facts.sql",
+    "0007_research_sources.sql",
   ]) {
     const sql = readFileSync(`migrations/${file}`, "utf8");
     for (const statement of sql.split(
@@ -898,5 +900,31 @@ it("completes Google authorization and sign-out with a synthetic provider exchan
     expect((await session()).status).toBe(401);
   } finally {
     mock.mockRestore();
+  }
+});
+
+it("persists partial research and rejects invalid and foreign lead requests before fetching", async () => {
+  const lead = await (await call(path + "/leads", "POST", {
+    name: "Research fixture", company: "Example", email: "research@example.com", linkedin: ""
+  })).json() as { id: string };
+  const route = path + "/leads/" + lead.id + "/research";
+  const urls = ["https://source.example/page", "https://offline.example/page"];
+  const fetchSource = vi.spyOn(research, "retrieveSource");
+  try {
+    expect((await call(route, "POST", { urls: ["malformed"] })).status).toBe(400);
+    expect((await call(path + "/leads/absent/research", "POST", { urls })).status).toBe(404);
+    expect(fetchSource).not.toHaveBeenCalled();
+    fetchSource.mockResolvedValueOnce({ final_url: urls[0], excerpt: "A synthetic observation." })
+      .mockRejectedValueOnce(new Error("source_unavailable"));
+    const saved = await call(route, "POST", { urls });
+    expect(saved.status).toBe(201);
+    expect(await saved.json()).toMatchObject({ status: "partial", sources: [
+      { status: "retrieved", excerpt: "A synthetic observation." },
+      { status: "unknown", reason: "source_unavailable", excerpt: null }
+    ] });
+    expect(await (await call(route)).json()).toHaveLength(2);
+    expect((await call(route.replace("local-demo", "other"))).status).toBe(404);
+  } finally {
+    fetchSource.mockRestore();
   }
 });
