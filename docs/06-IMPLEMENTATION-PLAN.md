@@ -36,6 +36,12 @@ Pick up one slice per branch from current `main`. Keep a single active owner for
 
 The next implementation change is P0/P1. Work on the existing workspace middleware and append migrations instead of replacing the prototype or rewriting `0001_initial.sql`.
 
+### P1 frontend handoff
+
+The `p1/workspace-ui` slice improves the existing Leads and Review workflow. Keyboard focus follows the Add lead action, the saved lead, the draft editor, and the exact saved review. The mobile navigation closes on Escape and returns focus to its toggle. Verification passed for typecheck, six API tests, the Worker dry-run build, and Playwright through approval, reload, and revision invalidation, including keyboard navigation at 390px.
+
+Once the session contract is available, wire four distinct workspace states. Show a loading status while session or membership is being checked. Show workspace creation when a signed-in user has no workspaces. Send a signed-out user to sign-in with a safe return path. On access denied, clear the previous workspace data and offer the workspace chooser. Live sign-in and membership checks remain gated on the Browser Codex API contract.
+
 ## Release sequence
 
 1. Merge verified work to GitHub. From a fresh install in `app/`, run typecheck, API tests, the Worker dry-run build, and the Playwright workflow.

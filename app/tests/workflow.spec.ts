@@ -15,30 +15,42 @@ test("lead → draft → exact approval → reload → revision invalidation", a
     fullPage: true,
   });
   await page.getByRole("button", { name: /Leads/ }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
   const name = "Mira " + Date.now();
   const subject = `A thoughtful introduction for ${name}`;
   const messageField = page.getByRole("textbox", {
     name: "Message",
     exact: true,
   });
-  await page.getByLabel("Name", { exact: true }).fill(name);
+  const leadName = page.getByLabel("Name", { exact: true });
+  await page
+    .getByRole("button", { name: "Add lead", exact: true })
+    .press("Enter");
+  await expect(leadName).toBeFocused();
+  await leadName.fill(name);
   await page.getByLabel("Company", { exact: true }).fill("Example Studio");
-  await page.getByLabel("Email", { exact: true }).fill("mira@example.com");
+  const email = page.getByLabel("Email", { exact: true });
+  await page.getByRole("button", { name: "Save lead", exact: true }).click();
+  await expect(email).toBeFocused();
+  await expect(email).toHaveJSProperty(
+    "validationMessage",
+    "Enter an email address or a LinkedIn profile URL.",
+  );
+  await email.fill("mira@example.com");
   await page.getByRole("button", { name: "Save lead", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Lead saved");
-  await page
-    .locator(".lead-record")
-    .filter({ hasText: name })
-    .getByRole("button", { name: "Write message" })
-    .click();
-  await page
-    .getByLabel("Subject", { exact: true })
-    .fill(subject);
+  const write = page.getByRole("button", { name: `Write message to ${name}` });
+  await expect(write).toBeFocused();
+  await write.press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "New message" }),
+  ).toBeFocused();
+  await page.getByLabel("Subject", { exact: true }).fill(subject);
   await messageField.fill("Hello Mira, would a discovery call be useful?");
   await page.getByRole("button", { name: "Save draft for review" }).click();
   await expect(
     page.getByRole("heading", { name: "Final review" }),
-  ).toBeVisible();
+  ).toBeFocused();
   await expect(page.locator(".approval")).toContainText("mira@example.com");
   await expect(page.locator(".approval")).toContainText(
     "Hello Mira, would a discovery call be useful?",
@@ -97,11 +109,18 @@ test("lead → draft → exact approval → reload → revision invalidation", a
     page.getByRole("heading", { name: "Not configured", exact: true }),
   ).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "Navigation" }).click();
-  await page
+  const navigation = page.getByRole("button", { name: "Navigation" });
+  const review = page
     .getByRole("navigation")
-    .getByRole("button", { name: /Review/ })
-    .click();
+    .getByRole("button", { name: /Review/ });
+  await navigation.press("Enter");
+  await review.press("Escape");
+  await expect(navigation).toBeFocused();
+  await expect(navigation).toHaveAttribute("aria-expanded", "false");
+  await navigation.press("Enter");
+  await review.press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await expect(navigation).toHaveAttribute("aria-expanded", "false");
   await expect(messageField).toBeVisible();
   expect(
     await page.evaluate(
