@@ -32,6 +32,8 @@ export const leadSchema = z
   );
 export const draftSchema = z
   .object({
+    enrollment_id: z.string().min(1).max(100).optional(),
+    step_no: z.number().int().positive().max(1000).optional(),
     lead_id: z.string().min(1).max(100),
     sender: z.string().trim().min(1).max(254),
     channel: z.enum(["email", "linkedin"]),
@@ -54,6 +56,11 @@ export const draftSchema = z
   })
   .strict()
   .superRefine((v, c) => {
+    if (!!v.enrollment_id !== !!v.step_no)
+      c.addIssue({
+        code: "custom",
+        message: "Supply both enrollment ID and step number.",
+      });
     if (v.channel === "email" && !z.email().safeParse(v.sender).success)
       c.addIssue({
         code: "custom",

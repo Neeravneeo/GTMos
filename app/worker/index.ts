@@ -1,3 +1,4 @@
+import campaigns from "./campaigns";
 import contactRoutes from "./contact-facts";
 import importRoutes from "./imports";
 import workspaceRoutes from "./workspaces";
@@ -33,7 +34,8 @@ const handleError: import("hono").ErrorHandler<AppEnv> = (e, c) =>
     e instanceof SyntaxError ? 400 : 500,
   );
 app.onError(handleError);
-app.route("/",contactRoutes);
+app.route("/", campaigns);
+app.route("/", contactRoutes);
 app.route("/", importRoutes);
 app.route("/", workspaceRoutes);
 const base = "/api/workspaces/:workspace";
@@ -144,6 +146,14 @@ for (const method of ["post", "put"] as const)
           400,
         );
       const d = parsed.data;
+      if (method === "put" && d.enrollment_id)
+        return c.json(
+          {
+            code: "VALIDATION",
+            message: "Enrollment and step are assigned only on creation.",
+          },
+          400,
+        );
       const lead = await c.env.DB.prepare(
         "SELECT * FROM leads WHERE workspace_id=? AND id=?",
       )
@@ -161,9 +171,13 @@ for (const method of ["post", "put"] as const)
           400,
         );
       const id = method === "post" ? crypto.randomUUID() : c.req.param("id")!;
+      const actor = c.var.identity?.id ?? "local-demo";
       if (method === "post") {
-        await c.env.DB.prepare(
-          "INSERT INTO messages(workspace_id,id,lead_id,sender,recipient,channel,subject,body,planned_at,timezone,local_time) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        const row = await c.env.DB.prepare(
+          `INSERT INTO messages(workspace_id,id,lead_id,sender,recipient,channel,subject,body,planned_at,timezone,local_time,author_user_id,enrollment_id,step_no)
+           SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS
+             (SELECT 1 FROM enrollments WHERE workspace_id=? AND id=? AND lead_id=?)
+           ON CONFLICT(workspace_id,enrollment_id,step_no) DO NOTHING RETURNING id`,
         )
           .bind(
             c.var.workspaceId,
@@ -177,8 +191,23 @@ for (const method of ["post", "put"] as const)
             d.planned_at,
             d.timezone,
             d.local_time,
+            actor,
+            d.enrollment_id ?? null,
+            d.step_no ?? null,
+            d.enrollment_id ?? null,
+            c.var.workspaceId,
+            d.enrollment_id ?? null,
+            d.lead_id,
           )
-          .run();
+          .first();
+        if (!row)
+          return c.json(
+            {
+              code: "CONFLICT",
+              message: "Enrollment is unavailable or the step already exists.",
+            },
+            409,
+          );
       } else {
         if (!d.revision)
           return c.json(
@@ -186,9 +215,10 @@ for (const method of ["post", "put"] as const)
             400,
           );
         const result = await c.env.DB.prepare(
-          "UPDATE messages SET lead_id=?,sender=?,recipient=?,channel=?,subject=?,body=?,planned_at=?,timezone=?,local_time=?,revision=revision+1,approved_revision=NULL,approved_at=NULL WHERE workspace_id=? AND id=? AND revision=?",
+          "UPDATE messages SET author_user_id=?,lead_id=?,sender=?,recipient=?,channel=?,subject=?,body=?,planned_at=?,timezone=?,local_time=?,revision=revision+1,approved_revision=NULL,approved_at=NULL WHERE workspace_id=? AND id=? AND revision=? AND (enrollment_id IS NULL OR lead_id=?)",
         )
           .bind(
+            actor,
             d.lead_id,
             d.sender,
             recipient,
@@ -201,6 +231,7 @@ for (const method of ["post", "put"] as const)
             c.var.workspaceId,
             id,
             d.revision,
+            d.lead_id,
           )
           .run();
         if (!result.meta.changes) {
